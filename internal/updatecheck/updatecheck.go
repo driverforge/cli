@@ -154,8 +154,10 @@ func latestFromManifest(ctx context.Context, url string) (string, error) {
 	return m.Version, nil
 }
 
+// formatNotice points at `driverforge upgrade`, which replaces the binary in
+// place and, where it can't, prints the package manager's command itself.
 func formatNotice(current, latest string) string {
-	return fmt.Sprintf("\ndriverforge %s is available (you have %s). Upgrade: %s", latest, current, upgradeHint())
+	return fmt.Sprintf("\ndriverforge %s is available (you have %s). Upgrade: driverforge upgrade", latest, current)
 }
 
 // upgradeHint returns the right upgrade command for how this binary was

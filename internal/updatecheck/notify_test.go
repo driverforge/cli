@@ -48,8 +48,8 @@ func TestNotifyPrintsNoticeWhenNewer(t *testing.T) {
 	if !strings.Contains(out, "1.5.0") || !strings.Contains(out, "1.4.0") {
 		t.Errorf("notice should name both versions, got %q", out)
 	}
-	if !strings.Contains(out, UpgradeHint()) {
-		t.Errorf("notice should carry the upgrade hint %q, got %q", UpgradeHint(), out)
+	if !strings.Contains(out, "Upgrade: driverforge upgrade") {
+		t.Errorf("notice should point at `driverforge upgrade`, got %q", out)
 	}
 }
 
