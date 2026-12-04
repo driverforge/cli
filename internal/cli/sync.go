@@ -174,7 +174,6 @@ func runSync(ctx context.Context, out io.Writer, c4zPath, artifact, pref string,
 // escalation, or straight away when a hot-swap was never possible (encrypted
 // build, agent without the capability), mirroring the plain path.
 func runSyncFramed(cmd *cobra.Command, configuration, pref string, forceSelect, deployFlag, forceRefresh bool) error {
-	defer metricsClient.Flush(cmd.Context())
 	shipped, err := syncFramed(cmd.Context(), textOut(cmd), configuration, pref, forceSelect, deployFlag, forceRefresh)
 	if err != nil {
 		return err

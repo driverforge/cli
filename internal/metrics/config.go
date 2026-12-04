@@ -1,7 +1,7 @@
 // Package metrics implements opt-in, fire-and-forget usage telemetry for the
 // driverforge CLI. Nothing is collected until the user consents (prompted once at
-// first launch); collection can always be disabled via DO_NOT_TRACK or
-// DRIVERFORGE_NO_METRICS. Events are sent to Mixpanel. All sending is
+// first launch); collection can always be disabled via DO_NOT_TRACK.
+// Events are sent to Mixpanel. All sending is
 // best-effort: errors are swallowed and never affect a command's outcome or
 // exit code.
 //

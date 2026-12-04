@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/driverforge/cli/internal/clierr"
+	"github.com/driverforge/cli/internal/httpclient"
 )
 
 // DefaultRepo is the public repository the official templates live in, and
@@ -35,7 +36,7 @@ const (
 	maxFiles       = 5000
 )
 
-var fetchClient = &http.Client{Timeout: 2 * time.Minute}
+var fetchClient = httpclient.New(2 * time.Minute)
 
 var repoRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$`)
 

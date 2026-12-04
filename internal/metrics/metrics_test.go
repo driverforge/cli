@@ -8,7 +8,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/driverforge/cli/internal/background"
 )
 
 // isolateConfig points the config dir at a temp directory and clears opt-out
@@ -20,7 +25,6 @@ func isolateConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", dir) // linux
 	t.Setenv("CI", "")
 	t.Setenv("DO_NOT_TRACK", "")
-	t.Setenv("DRIVERFORGE_NO_METRICS", "")
 }
 
 func TestConfigRoundTrip(t *testing.T) {
@@ -51,7 +55,7 @@ func TestAnonymousIDUnique(t *testing.T) {
 }
 
 func TestOptedOut(t *testing.T) {
-	for _, v := range []string{"DRIVERFORGE_NO_METRICS", "DO_NOT_TRACK", "CI"} {
+	for _, v := range []string{"DO_NOT_TRACK", "CI"} {
 		isolateConfig(t)
 		t.Setenv(v, "1")
 		if !optedOut() {
@@ -70,9 +74,8 @@ func TestClientDisabledWithoutConsent(t *testing.T) {
 	if c.Enabled() {
 		t.Error("client enabled without consent")
 	}
-	// Disabled client buffers nothing and Flush is a harmless no-op.
+	// A disabled client sends nothing.
 	c.Track(BusinessEvent{Name: "build"})
-	c.Flush(context.Background())
 }
 
 func TestClientDisabledWhenOptedOut(t *testing.T) {
@@ -90,7 +93,6 @@ func TestNilClientSafe(t *testing.T) {
 		t.Error("nil client should report disabled")
 	}
 	c.Track(BusinessEvent{Name: "build"}) // must not panic
-	c.Flush(context.Background())
 }
 
 func TestEnsureConsentNonInteractive(t *testing.T) {
@@ -174,5 +176,89 @@ func TestMixpanelSinkIdentified(t *testing.T) {
 	}
 	if got := props["organization"]; got != "org-7" {
 		t.Errorf("organization = %v, want org-7", got)
+	}
+}
+
+// fakeSink records what it is sent, or blocks forever when hang is set.
+type fakeSink struct {
+	mu     sync.Mutex
+	got    []BusinessEvent
+	ids    []Identity
+	hang   chan struct{}
+	called chan struct{}
+}
+
+func (f *fakeSink) Name() string { return "fake" }
+func (f *fakeSink) Send(ctx context.Context, id Identity, events []BusinessEvent) error {
+	if f.called != nil {
+		close(f.called)
+	}
+	if f.hang != nil {
+		<-f.hang
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.got = append(f.got, events...)
+	f.ids = append(f.ids, id)
+	return nil
+}
+
+// Track delivers in the background as the event happens — no end-of-command
+// flush — attributed to the identity set at the time.
+func TestTrackSendsInBackground(t *testing.T) {
+	isolateConfig(t)
+	sink := &fakeSink{}
+	c := New(Config{MetricsConsent: ConsentGranted, AnonymousID: "dev1"})
+	c.sinks = []Sink{sink}
+	c.SetUser("user-1")
+
+	c.Track(BusinessEvent{Name: "build"})
+	if !background.Wait(5 * time.Second) {
+		t.Fatal("send did not finish")
+	}
+
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.got) != 1 || sink.got[0].Name != "build" {
+		t.Fatalf("sink got %+v", sink.got)
+	}
+	if sink.ids[0].DeviceID != "dev1" || sink.ids[0].UserID != "user-1" {
+		t.Errorf("identity = %+v", sink.ids[0])
+	}
+}
+
+// A sink that never answers must not make Track, or exit, wait.
+func TestTrackNeverBlocksOnAHungSink(t *testing.T) {
+	isolateConfig(t)
+	sink := &fakeSink{hang: make(chan struct{}), called: make(chan struct{})}
+	c := New(Config{MetricsConsent: ConsentGranted, AnonymousID: "dev1"})
+	c.sinks = []Sink{sink}
+
+	start := time.Now()
+	c.Track(BusinessEvent{Name: "build"})
+	<-sink.called
+	if background.Wait(background.Grace) {
+		t.Fatal("Wait claimed a hung send finished")
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Fatalf("Track plus exit grace took %v on a hung sink", d)
+	}
+	close(sink.hang) // release the goroutine
+	background.Wait(time.Second)
+}
+
+// The Mixpanel request carries the versioned User-Agent.
+func TestMixpanelSendsVersionedUserAgent(t *testing.T) {
+	var ua string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		ua = r.Header.Get("User-Agent")
+	}))
+	defer srv.Close()
+	s := &mixpanelSink{token: "tok", url: srv.URL}
+	if err := s.Send(context.Background(), Identity{DeviceID: "d"}, []BusinessEvent{{Name: "build"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(ua, "driverforge-cli/") {
+		t.Errorf("User-Agent = %q", ua)
 	}
 }

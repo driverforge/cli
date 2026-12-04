@@ -12,6 +12,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/driverforge/cli/internal/clierr"
+	"github.com/driverforge/cli/internal/httpclient"
 )
 
 // RequestDeviceCode starts the device authorization flow and returns the user
@@ -19,7 +20,7 @@ import (
 // afterwards via PollToken.
 func RequestDeviceCode(ctx context.Context) (*oauth2.DeviceAuthResponse, error) {
 	cfg := oauthConfig()
-	return cfg.DeviceAuth(ctx, oauth2.SetAuthURLParam("audience", loginAudiences()))
+	return cfg.DeviceAuth(withHTTPClient(ctx), oauth2.SetAuthURLParam("audience", loginAudiences()))
 }
 
 // PollToken polls the token endpoint until the user authorizes the device (or
@@ -27,7 +28,14 @@ func RequestDeviceCode(ctx context.Context) (*oauth2.DeviceAuthResponse, error) 
 // and the context deadline.
 func PollToken(ctx context.Context, da *oauth2.DeviceAuthResponse) (*oauth2.Token, error) {
 	cfg := oauthConfig()
-	return cfg.DeviceAccessToken(ctx, da, oauth2.SetAuthURLParam("audience", loginAudiences()))
+	return cfg.DeviceAccessToken(withHTTPClient(ctx), da, oauth2.SetAuthURLParam("audience", loginAudiences()))
+}
+
+// withHTTPClient makes x/oauth2 use the shared client for its own requests
+// (device code, token poll, refresh), so they carry the versioned User-Agent
+// like every other request instead of Go's default.
+func withHTTPClient(ctx context.Context) context.Context {
+	return context.WithValue(ctx, oauth2.HTTPClient, httpclient.New(15*time.Second))
 }
 
 // PollError classifies a PollToken failure. The RFC 8628 terminal outcomes —
@@ -76,7 +84,7 @@ func Revoke(ctx context.Context, token string) error {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := httpclient.New(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

@@ -42,7 +42,6 @@ func eventually(d time.Duration, cond func() bool) bool {
 func clearOptOut(t *testing.T) {
 	t.Helper()
 	t.Setenv("DRIVERFORGE_NO_ERROR_REPORTING", "")
-	t.Setenv("DRIVERFORGE_NO_METRICS", "")
 	t.Setenv("DO_NOT_TRACK", "")
 	t.Setenv("CI", "")
 }
@@ -81,7 +80,7 @@ func TestReportable(t *testing.T) {
 }
 
 func TestOptedOut(t *testing.T) {
-	for _, v := range []string{"DRIVERFORGE_NO_ERROR_REPORTING", "DRIVERFORGE_NO_METRICS", "DO_NOT_TRACK", "CI"} {
+	for _, v := range []string{"DRIVERFORGE_NO_ERROR_REPORTING", "CI"} {
 		clearOptOut(t)
 		t.Setenv(v, "1")
 		if !optedOut() {
@@ -92,6 +91,11 @@ func TestOptedOut(t *testing.T) {
 	if optedOut() {
 		t.Error("optedOut() = true with no opt-out env")
 	}
+	// DO_NOT_TRACK is for usage metrics only; it must not disable crash reports.
+	t.Setenv("DO_NOT_TRACK", "1")
+	if optedOut() {
+		t.Error("DO_NOT_TRACK disabled error reporting")
+	}
 }
 
 func TestEnabled(t *testing.T) {
@@ -100,7 +104,7 @@ func TestEnabled(t *testing.T) {
 	if !enabled() {
 		t.Error("enabled() = false with DSN + no opt-out")
 	}
-	t.Setenv("DO_NOT_TRACK", "1")
+	t.Setenv("DRIVERFORGE_NO_ERROR_REPORTING", "1")
 	if enabled() {
 		t.Error("enabled() = true while opted out")
 	}

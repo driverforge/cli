@@ -1,8 +1,7 @@
 // Package errreport sends unexpected CLI errors to Sentry, opt-in per error.
 // Nothing is sent unless the user agrees (or has chosen "always"); expected
 // user errors (not logged in, no org/device) are never reported. Reporting is
-// disabled by an empty DSN or any of DO_NOT_TRACK / DRIVERFORGE_NO_METRICS /
-// DRIVERFORGE_NO_ERROR_REPORTING / CI.
+// disabled by an empty DSN, DRIVERFORGE_NO_ERROR_REPORTING or CI.
 package errreport
 
 import "os"

@@ -34,6 +34,7 @@ import (
 	"github.com/driverforge/cli/internal/releaseverify"
 
 	"github.com/driverforge/cli/internal/clierr"
+	"github.com/driverforge/cli/internal/httpclient"
 )
 
 // defaultBaseURL is the release-store root; the SDK lives under <root>/driverforge-sdk.
@@ -52,7 +53,7 @@ const artifactPath = "driverforge-sdk"
 const BundleName = "driverforge-sdk.lua"
 
 // downloadClient bounds the manifest + zip fetches; the bundle is tens of KB.
-var downloadClient = &http.Client{Timeout: 60 * time.Second}
+var downloadClient = httpclient.New(60 * time.Second)
 
 var (
 	exactRe   = regexp.MustCompile(`^\d+\.\d+\.\d+$`)

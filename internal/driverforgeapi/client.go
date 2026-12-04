@@ -14,6 +14,7 @@ import (
 
 	"github.com/driverforge/cli/internal/auth"
 	"github.com/driverforge/cli/internal/clierr"
+	"github.com/driverforge/cli/internal/httpclient"
 	"github.com/driverforge/cli/internal/sanitize"
 )
 
@@ -65,7 +66,7 @@ type Client struct {
 
 // New returns a client targeting the configured Graph API endpoint.
 func New() *Client {
-	return &Client{endpoint: resolveGraphURL(), http: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{endpoint: resolveGraphURL(), http: httpclient.New(30 * time.Second)}
 }
 
 // Organization is a Driverforge organization the user belongs to.

@@ -97,7 +97,7 @@ func telemetryEnv(t *testing.T, g *fakeGraph) string {
 	isolateConfig(t)
 	t.Setenv("DRIVERFORGE_CREDENTIALS_BACKEND", "file")
 	t.Setenv("DRIVERFORGE_AUTH_URL", "https://auth.example.test")
-	t.Setenv("DRIVERFORGE_NO_METRICS", "1")
+	t.Setenv("DO_NOT_TRACK", "1")
 	t.Setenv("DRIVERFORGE_AGENT_MODE", "false")
 	for _, k := range []string{envOrg, envProject, envDevice} {
 		t.Setenv(k, "")

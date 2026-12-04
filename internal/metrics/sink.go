@@ -4,13 +4,15 @@ import (
 	"context"
 	"io"
 	"net/http"
+
+	"github.com/driverforge/cli/internal/httpclient"
 )
 
 // httpClient is the shared client for the telemetry sinks. Every Send already
-// runs under the flushTimeout context, but a client-level timeout matches the
+// runs under the sendTimeout context, but a client-level timeout matches the
 // convention used across the other packages (auth, driverforgeapi, updatecheck…) and
 // fails closed if a sink is ever called with a context that carries no deadline.
-var httpClient = &http.Client{Timeout: flushTimeout}
+var httpClient = httpclient.New(sendTimeout)
 
 // Identity carries the IDs a batch of events is attributed to. DeviceID is the
 // CLI's per-install anonymous id (always set). UserID is the Driverforge

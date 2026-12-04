@@ -75,50 +75,6 @@ func isolateCache(t *testing.T) {
 	t.Setenv("LocalAppData", dir)   // Windows
 }
 
-// A failed fetch must record the attempt (CheckedAt) so the TTL is honoured —
-// otherwise a blackholed network re-hits the manifest on every command.
-func TestFailedFetchBackdatesCache(t *testing.T) {
-	isolateCache(t)
-	var hits int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits++
-		http.Error(w, "boom", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	// First check fails and writes a backdated cache entry.
-	if got := cachedOrFetchLatest(context.Background(), srv.URL); got != "" {
-		t.Errorf("failed fetch = %q, want empty", got)
-	}
-	c, ok := readCache()
-	if !ok || c.CheckedAt.IsZero() {
-		t.Fatal("a failed fetch must still record CheckedAt")
-	}
-	// Second check within the TTL must NOT hit the network again.
-	cachedOrFetchLatest(context.Background(), srv.URL)
-	if hits != 1 {
-		t.Errorf("expected 1 network hit (TTL honoured after failure), got %d", hits)
-	}
-}
-
-// A failed fetch keeps a previously cached good version so notifications still work.
-func TestFailedFetchKeepsStaleVersion(t *testing.T) {
-	isolateCache(t)
-	writeCache(cacheData{LatestVersion: "2.0.0", CheckedAt: time.Now().Add(-48 * time.Hour)}) // stale
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "boom", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	if got := cachedOrFetchLatest(context.Background(), srv.URL); got != "2.0.0" {
-		t.Errorf("stale-fallback = %q, want 2.0.0", got)
-	}
-	if c, _ := readCache(); c.LatestVersion != "2.0.0" || time.Since(c.CheckedAt) > time.Minute {
-		t.Errorf("failed fetch should keep the version but refresh CheckedAt: %+v", c)
-	}
-}
-
 // LatestCLI is the explicit `driverforge upgrade` path: it must bypass even a
 // fresh cache (a day-old answer would hide a release the user knows about)
 // and refresh the cache with what it fetched.
@@ -155,18 +111,5 @@ func TestLatestCLIFailureLeavesCache(t *testing.T) {
 	}
 	if c, _ := readCache(); c.LatestVersion != "1.5.0" {
 		t.Errorf("a failed explicit check must not clobber the cache: %+v", c)
-	}
-}
-
-// A fresh cache is served without any network call.
-func TestFreshCacheSkipsNetwork(t *testing.T) {
-	isolateCache(t)
-	writeCache(cacheData{LatestVersion: "1.5.0", CheckedAt: time.Now()})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		t.Error("fresh cache must not hit the network")
-	}))
-	defer srv.Close()
-	if got := cachedOrFetchLatest(context.Background(), srv.URL); got != "1.5.0" {
-		t.Errorf("fresh cache = %q, want 1.5.0", got)
 	}
 }

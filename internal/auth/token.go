@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/driverforge/cli/internal/httpclient"
 )
 
 // Hydra grants the union of audiences at login; per-call tokens are narrowed
@@ -131,7 +133,7 @@ func requestAudienceToken(ctx context.Context, refreshToken, audience string) (a
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	resp, err := httpclient.New(15 * time.Second).Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return audienceGrant{}, err

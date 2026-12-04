@@ -126,7 +126,6 @@ func executeBuild(cmd *cobra.Command, opts c4z.Options, configuration string) (c
 	out := textOut(cmd)
 	if ui.Interactive(flagNoTUI) || structured() {
 		var res c4z.Result
-		defer metricsClient.Flush(cmd.Context())
 		_, err := runFrame(cmd.Context(), out, ui.FrameOptions{
 			Step:        buildingLabel(configuration),
 			DetailsOpen: flagVerbose,
@@ -145,7 +144,6 @@ func executeBuild(cmd *cobra.Command, opts c4z.Options, configuration string) (c
 	start := time.Now()
 	res, err := c4z.Build(cmd.Context(), opts)
 	emitBuildMetrics(configuration, res, err, time.Since(start))
-	defer metricsClient.Flush(cmd.Context())
 	if err != nil {
 		return res, clierr.AsFatal(clierr.WithCode(buildErr(err), codeBuildFailed))
 	}

@@ -214,7 +214,6 @@ func runDeployFramed(cmd *cobra.Command, configuration, pref string, forceSelect
 	if err != nil {
 		return err
 	}
-	defer metricsClient.Flush(ctx)
 	shipped, err := deployFramedTo(ctx, out, opts, configuration, target, resolve, forceRefresh)
 	if err != nil {
 		return err

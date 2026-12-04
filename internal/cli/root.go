@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/driverforge/cli/internal/auth"
+	"github.com/driverforge/cli/internal/background"
 	"github.com/driverforge/cli/internal/buildinfo"
 	"github.com/driverforge/cli/internal/errreport"
 	"github.com/driverforge/cli/internal/metrics"
@@ -55,6 +56,10 @@ func Execute() (code int) {
 			errreport.HandlePanic(r, lastInvocation, os.Stderr)
 		}
 	}()
+	// Give in-flight background requests (update check, telemetry) a moment to
+	// finish, then exit regardless. Registered after the recover above so it runs
+	// first, and so a crash exit gets the same bounded wait.
+	defer background.Wait(background.Grace)
 	cmd, err := newRootCmd().ExecuteC()
 	if err != nil {
 		// Cobra usage errors (unknown command/flag, bad args) arrive here unwrapped;
@@ -101,6 +106,10 @@ keeps text output.`,
 		// for metrics consent, then initialises the (possibly disabled) client.
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
 			lastInvocation = invocationOf(cmd, args)
+			// Refresh the cached latest version in the background, on every
+			// command (meta and auth ones included), so the banner below never
+			// waits on the network. Never blocks: exit gives it a short grace.
+			updatecheck.StartBackground(cmd.Context(), buildinfo.Version, flagNoUpdateCheck)
 			// Clear the previous binary a Windows self-upgrade had to move
 			// aside; a no-op everywhere else, and on every run after the first.
 			// Deliberately before the meta/auth bail-out so it happens whatever
@@ -132,7 +141,7 @@ keeps text output.`,
 			if flagNoUpdateCheck || structured() || isAuthOrMetaCmd(cmd) || ownsTheUpdateStory(cmd) {
 				return // don't nag on meta/auth/org commands
 			}
-			updatecheck.Notify(cmd.Context(), buildinfo.Version, os.Stderr)
+			updatecheck.Notify(buildinfo.Version, os.Stderr)
 		},
 	}
 	root.PersistentFlags().BoolVarP(&flagVerbose, "verbose", "v", false, "verbose output")

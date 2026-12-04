@@ -98,9 +98,17 @@ squishy ──────────┘                       ▶ encrypt (opt
 
 **CLI self-telemetry (opt-in, best-effort, never blocks a command):**
 - **Sentry** — crash reporting. **Rule:** anticipated, user-facing conditions are modelled as
-  `clierr.UserError` and are **never** reported; only unexpected errors are.
+  `clierr.UserError` and are **never** reported; only unexpected errors are. Each report is
+  asked about first, unless the user chose "always" or "never"; disabled by
+  `DRIVERFORGE_NO_ERROR_REPORTING` or `CI`. `DO_NOT_TRACK` does not affect it.
 - **Mixpanel** (product events) and **Grafana Cloud / OTLP** (technical metrics) — consent-gated;
-  disabled by `DRIVERFORGE_NO_METRICS`, `DO_NOT_TRACK`, or `CI`.
+  disabled by `DO_NOT_TRACK` or `CI`. Events are sent in the background as
+  they happen; exit waits at most 50 ms (`internal/background`) and abandons what is still in flight.
+- **Update check** (not consent-gated; sends only the versioned `User-Agent`, built by
+  `internal/httpclient` for every outgoing client): every command starts a background fetch of the
+  release manifest, and the banner reads only the cache that fetch wrote. Skipped under
+  `--no-update-check` and `NO_UPDATE_NOTIFIER`; runs in CI (the banner does not). `DO_NOT_TRACK`
+  governs telemetry only and does not stop it.
 
 ---
 
@@ -415,7 +423,7 @@ sequenceDiagram
 Everything is environment-overridable so the same binaries run against dev/staging/prod:
 
 - **CLI:** `DRIVERFORGE_AUTH_URL`, `DRIVERFORGE_GRAPH_URL`, `DRIVERFORGE_RELEASES_BASE_URL`, `DRIVERFORGE_CREDENTIALS_BACKEND`
-  (`keyring`/`file`/auto), telemetry toggles (`DRIVERFORGE_NO_METRICS`, `DO_NOT_TRACK`, `CI`). Release
+  (`keyring`/`file`/auto), telemetry toggles (`DO_NOT_TRACK`, `DRIVERFORGE_NO_ERROR_REPORTING`, `CI`). Release
   builds inject endpoints/version via `-ldflags`.
 - **Agent:** build-time `.env.<profile>.lua` bakes the IDP (`HYDRA_URL`), broker (`MQTT_SERVER/PORT/
   TLS`), `GRAPH_URL`, and deploy-server settings. The MQTT broker host is **deliberately not

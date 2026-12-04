@@ -5,23 +5,26 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/driverforge/cli/internal/background"
 )
 
-// flushTimeout bounds the total time spent delivering telemetry at the end of a
-// command, mirroring updatecheck's deliberately short network budget.
-const flushTimeout = 3 * time.Second
+// sendTimeout bounds one event's delivery, mirroring updatecheck's deliberately
+// short network budget.
+const sendTimeout = 3 * time.Second
 
-// Client buffers telemetry during a command and fans it out to the configured
-// sinks on Flush. It is safe to use as a nil pointer (all methods no-op), so
-// callers never need a nil guard. When metrics are disabled (no consent or an
-// opt-out env var), Track is a no-op.
+// Client delivers telemetry to the configured sinks as events happen, in the
+// background: Track returns immediately and never waits on the network. The
+// process gives in-flight sends a short grace period at exit (see package
+// background); one that has not finished by then is dropped. It is safe to use
+// as a nil pointer (all methods no-op), so callers never need a nil guard. When
+// metrics are disabled (no consent or an opt-out env var), Track is a no-op.
 type Client struct {
 	enabled bool
-	id      Identity
 	sinks   []Sink
 
-	mu     sync.Mutex
-	events []BusinessEvent
+	mu sync.Mutex
+	id Identity
 }
 
 // New builds a Client from the loaded config. Metrics are enabled only when the
@@ -60,48 +63,28 @@ func (c *Client) SetOrg(orgID string) {
 // Enabled reports whether telemetry will actually be collected/sent.
 func (c *Client) Enabled() bool { return c != nil && c.enabled }
 
-// Track records a business event (no-op when disabled).
+// Track sends a business event to every sink in the background (no-op when
+// disabled). Errors are swallowed; Track never affects the caller.
 func (c *Client) Track(e BusinessEvent) {
 	if !c.Enabled() {
 		return
 	}
 	c.mu.Lock()
-	c.events = append(c.events, e)
+	id := c.id
 	c.mu.Unlock()
-}
 
-// Flush delivers all buffered telemetry to the sinks concurrently, bounded by
-// flushTimeout. All errors are swallowed; Flush never affects the caller.
-func (c *Client) Flush(ctx context.Context) {
-	if !c.Enabled() {
-		return
-	}
-	c.mu.Lock()
-	events, id := c.events, c.id
-	c.events = nil
-	c.mu.Unlock()
-	if len(events) == 0 {
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, flushTimeout)
-	defer cancel()
-
-	var wg sync.WaitGroup
+	events := []BusinessEvent{e}
 	for _, s := range c.sinks {
-		wg.Add(1)
-		go func(s Sink) {
-			defer wg.Done()
+		background.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
+			defer cancel()
 			_ = s.Send(ctx, id, events) // best-effort
-		}(s)
+		})
 	}
-	wg.Wait()
 }
 
 // optedOut reports whether telemetry is disabled by environment. CI is treated
 // as opted-out so automated runs never emit (and are never prompted).
 func optedOut() bool {
-	return os.Getenv("DRIVERFORGE_NO_METRICS") != "" ||
-		os.Getenv("DO_NOT_TRACK") != "" ||
-		os.Getenv("CI") != ""
+	return os.Getenv("DO_NOT_TRACK") != "" || os.Getenv("CI") != ""
 }

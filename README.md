@@ -46,6 +46,18 @@ and crash-reporting sinks default **empty** in source ("wired but dark"):
 a source build never sends telemetry anywhere. Usage metrics are opt-in
 (prompted once) and associated with the signed-in Driverforge account.
 
+### Update check
+
+Every command starts a background request for the latest release manifest
+(`releases.driverforge.com/.../latest/manifest.json`), runs in CI too, and
+caches the answer so the "newer version available" notice never waits on the
+network.
+
+The check never delays a command: it is abandoned after about 2 seconds, and
+exit waits at most 50 ms for it. Turn it off with `--no-update-check` or
+`NO_UPDATE_NOTIFIER=1`. `DO_NOT_TRACK` governs usage metrics only, not this
+check. `driverforge upgrade` always fetches the manifest.
+
 ### Release builds
 
 Releases are built by [GoReleaser](https://goreleaser.com) from

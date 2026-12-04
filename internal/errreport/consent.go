@@ -26,12 +26,11 @@ func Reportable(err error) bool {
 	return !clierr.IsUser(err)
 }
 
-// optedOut mirrors metrics.optedOut, plus a dedicated DRIVERFORGE_NO_ERROR_REPORTING.
+// optedOut reports whether the environment disables error reporting:
+// DRIVERFORGE_NO_ERROR_REPORTING, or CI. DO_NOT_TRACK deliberately does not —
+// it governs usage metrics only; crash reports stay opt-in per error.
 func optedOut() bool {
-	return os.Getenv("DRIVERFORGE_NO_ERROR_REPORTING") != "" ||
-		os.Getenv("DRIVERFORGE_NO_METRICS") != "" ||
-		os.Getenv("DO_NOT_TRACK") != "" ||
-		os.Getenv("CI") != ""
+	return os.Getenv("DRIVERFORGE_NO_ERROR_REPORTING") != "" || os.Getenv("CI") != ""
 }
 
 func enabled() bool { return resolveDSN() != "" && !optedOut() }

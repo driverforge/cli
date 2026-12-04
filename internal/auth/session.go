@@ -64,7 +64,7 @@ func Current(ctx context.Context) (Credentials, error) {
 	}
 
 	cfg := oauthConfig()
-	src := cfg.TokenSource(ctx, &oauth2.Token{
+	src := cfg.TokenSource(withHTTPClient(ctx), &oauth2.Token{
 		AccessToken:  c.AccessToken,
 		RefreshToken: c.RefreshToken,
 		Expiry:       c.Expiry,

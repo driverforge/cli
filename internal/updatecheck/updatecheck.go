@@ -7,9 +7,13 @@
 // compares it to the embedded build version, and prints a one-line, channel-aware
 // upgrade hint to stderr.
 //
-// It is designed to be unobtrusive: at most one network request per day (results
-// are cached), never on stdout, never in CI/non-TTY/scripts, and easily opted out
-// of via DRIVERFORGE_NO_UPDATE_CHECK (or the standard NO_UPDATE_NOTIFIER).
+// It is designed to be unobtrusive. Every command starts a background fetch of
+// the manifest (StartBackground) that refreshes a local cache; the banner (Notify)
+// reads only that cache, so it never waits on the network. The fetch is also how
+// the release store learns which CLI versions are in use: the request carries the
+// versioned User-Agent and nothing else. The banner never prints on stdout or in
+// CI/non-TTY/scripts, and both the fetch and the banner are off under
+// NO_UPDATE_NOTIFIER. DO_NOT_TRACK governs telemetry, not this check.
 package updatecheck
 
 import (
@@ -26,22 +30,49 @@ import (
 	"time"
 
 	"golang.org/x/term"
+
+	"github.com/driverforge/cli/internal/background"
+	"github.com/driverforge/cli/internal/httpclient"
 )
 
 const (
 	defaultManifestURL = "https://releases.driverforge.com/driverforge-releases/driverforge-cli/latest/manifest.json"
-	checkInterval      = 24 * time.Hour
+	// backgroundTimeout bounds the per-command background fetch.
+	backgroundTimeout = 2 * time.Second
 )
 
-var httpClient = &http.Client{Timeout: 3 * time.Second}
+var httpClient = httpclient.New(3 * time.Second)
 
-// Notify prints an upgrade hint to w if a newer release is available. It is a
-// no-op when checks are disabled, when running headless (CI / non-TTY), or when
-// the current build is not a released version (e.g. a local "dev" build). Any
-// network or cache error is swallowed — an update check must never disrupt a
-// command.
-func Notify(ctx context.Context, current string, w io.Writer) {
-	if os.Getenv("DRIVERFORGE_NO_UPDATE_CHECK") != "" || os.Getenv("NO_UPDATE_NOTIFIER") != "" || os.Getenv("CI") != "" {
+// StartBackground refreshes the cached latest version without blocking the
+// command: the fetch runs in the background (tracked, so exit grants it a short
+// grace period) under a ~2s timeout. It runs in CI and non-TTY too — only the
+// banner is suppressed there. It is skipped for dev builds, when the caller
+// opted out (--no-update-check) and under NO_UPDATE_NOTIFIER. A
+// failed fetch leaves the cache, and its last known version, untouched.
+func StartBackground(ctx context.Context, current string, disabled bool) {
+	if disabled || os.Getenv("NO_UPDATE_NOTIFIER") != "" {
+		return
+	}
+	if _, ok := parseVersion(current); !ok {
+		return // dev / non-release build — nothing meaningful to compare
+	}
+	url := manifestURL()
+	background.Go(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundTimeout)
+		defer cancel()
+		if latest, err := latestFromManifest(ctx, url); err == nil {
+			writeCache(cacheData{LatestVersion: latest, CheckedAt: time.Now()})
+		}
+	})
+}
+
+// Notify prints an upgrade hint to w if the cached latest release is newer than
+// current. It reads only the cache a previous run's background fetch wrote and
+// never touches the network. It is a no-op when checks are disabled, when
+// running headless (CI / non-TTY), or when the current build is not a released
+// version (e.g. a local "dev" build).
+func Notify(current string, w io.Writer) {
+	if os.Getenv("NO_UPDATE_NOTIFIER") != "" || os.Getenv("CI") != "" {
 		return
 	}
 	if _, ok := parseVersion(current); !ok {
@@ -51,10 +82,11 @@ func Notify(ctx context.Context, current string, w io.Writer) {
 		return // piped/redirected — don't pollute non-interactive output
 	}
 
-	latest := cachedOrFetchLatest(ctx, manifestURL())
-	if latest == "" {
+	c, ok := readCache()
+	if !ok || c.LatestVersion == "" {
 		return
 	}
+	latest := c.LatestVersion
 	if cmp, ok := compareVersions(latest, current); !ok || cmp <= 0 {
 		return
 	}
@@ -107,28 +139,6 @@ type manifest struct {
 type cacheData struct {
 	LatestVersion string    `json:"latestVersion"`
 	CheckedAt     time.Time `json:"checkedAt"`
-}
-
-// cachedOrFetchLatest returns the latest version, using the cache when it is
-// fresh and otherwise refreshing it. On a fetch error it records the failed
-// attempt (with any stale version) so the TTL is honoured — otherwise a
-// firewalled or blackholed network would re-hit the manifest, and pay the
-// client's timeout, on every single command.
-func cachedOrFetchLatest(ctx context.Context, url string) string {
-	if c, ok := readCache(); ok && time.Since(c.CheckedAt) < checkInterval {
-		return c.LatestVersion
-	}
-	latest, err := latestFromManifest(ctx, url)
-	if err != nil {
-		stale := ""
-		if c, ok := readCache(); ok {
-			stale = c.LatestVersion // keep the last known good so we can still notify
-		}
-		writeCache(cacheData{LatestVersion: stale, CheckedAt: time.Now()})
-		return stale
-	}
-	writeCache(cacheData{LatestVersion: latest, CheckedAt: time.Now()})
-	return latest
 }
 
 func latestFromManifest(ctx context.Context, url string) (string, error) {
@@ -303,7 +313,19 @@ func writeCache(c cacheData) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	if data, err := json.Marshal(c); err == nil {
-		_ = os.WriteFile(path, data, 0o644)
+	data, err := json.Marshal(c)
+	if err != nil {
+		return
+	}
+	// Write then rename: the banner may read the cache while the background
+	// fetch is still writing it, and must never see a torn file.
+	tmp, err := os.CreateTemp(filepath.Dir(path), "update-check-*.tmp")
+	if err != nil {
+		return
+	}
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
+		_ = os.Remove(tmp.Name())
 	}
 }

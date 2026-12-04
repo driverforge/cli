@@ -35,6 +35,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/driverforge/cli/internal/httpclient"
 	"github.com/driverforge/cli/internal/releaseverify"
 )
 
@@ -50,7 +51,7 @@ const maxDownload = 128 << 20
 // the user verbatim.
 const artifactLabel = "driverforge CLI"
 
-var downloadClient = &http.Client{Timeout: 5 * time.Minute}
+var downloadClient = httpclient.New(5 * time.Minute)
 
 // Target is the binary this process would replace, and whether it can.
 type Target struct {

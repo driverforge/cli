@@ -34,6 +34,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/driverforge/cli/internal/httpclient"
 	"github.com/driverforge/cli/internal/releaseverify"
 )
 
@@ -41,7 +42,7 @@ const defaultBaseURL = "https://releases.driverforge.com/driverforge-releases"
 
 // downloadClient has a generous timeout — the agent zip is small (a .c4z of
 // hundreds of KB) but the manifest fetch and the blob fetch share it.
-var downloadClient = &http.Client{Timeout: 60 * time.Second}
+var downloadClient = httpclient.New(60 * time.Second)
 
 // maxDownload bounds the zip read — the agent artifact is well under a
 // megabyte; this guards against a runaway body.

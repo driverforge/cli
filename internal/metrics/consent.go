@@ -13,7 +13,7 @@ import (
 // never errors out a command:
 //
 //   - already decided (granted/denied) -> returned unchanged.
-//   - opted out via env (DO_NOT_TRACK / DRIVERFORGE_NO_METRICS / CI) -> not prompted,
+//   - opted out via env (DO_NOT_TRACK / CI) -> not prompted,
 //     left unset so a later interactive run can still ask.
 //   - not an interactive TTY -> not prompted, left unset (disabled this run).
 //   - interactive + undecided -> prompt, persist the decision + an anonymous id.

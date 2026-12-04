@@ -64,7 +64,7 @@ func initEnv(t *testing.T) *initGraph {
 	isolateSDKCache(t, "0.6.0")
 	t.Setenv("DRIVERFORGE_CREDENTIALS_BACKEND", "file")
 	t.Setenv("DRIVERFORGE_AUTH_URL", "https://auth.example.test")
-	t.Setenv("DRIVERFORGE_NO_METRICS", "1")
+	t.Setenv("DO_NOT_TRACK", "1")
 	t.Setenv("DRIVERFORGE_OUTPUT", "json")
 	if err := auth.Save(auth.Credentials{AccessToken: "tok", Expiry: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
