@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -172,6 +174,72 @@ func TestStructuredBuildEmitsOneDocument(t *testing.T) {
 	}
 	if lines := jsonLines(t, stderr); len(lines) == 0 {
 		t.Error("no progress on stderr")
+	}
+}
+
+func TestStructuredBuildReportsMissingSquishyInput(t *testing.T) {
+	t.Setenv("DRIVERFORGE_OUTPUT", "json")
+	for _, tc := range []struct {
+		name    string
+		squishy string
+		want    string
+	}{
+		{
+			name:    "module",
+			squishy: "Main \"driver.lua\"\r\n-- a comment\r\nModule \"lib.logging\"\r\n",
+			want:    `(3): error DFB001: module "lib.logging" references missing file "lib/logging.lua"`,
+		},
+		{
+			name:    "main",
+			squishy: "-- a comment\nMain \"missing.lua\"\n",
+			want:    `(2): error DFB001: Main references missing file "missing.lua"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeBuildableProject(t)
+			src := filepath.Join(dir, "src")
+			path := filepath.Join(src, "squishy")
+			if err := os.WriteFile(path, []byte(tc.squishy), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			manifest := filepath.Join(src, "manifest.c4zproj")
+			data, err := os.ReadFile(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = bytes.Replace(data, []byte(`type="c4z"`), []byte(`type="c4z" squishLua="true"`), 1)
+			if err := os.WriteFile(manifest, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := newBuildCmd()
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true // normally inherited from root
+			stdout, stderr, err := runStructuredErr(t, dir, cmd)
+			if stdout != "" || !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("build returned stdout %q and error %v, want a missing input error", stdout, err)
+			}
+			want := path + tc.want
+			foundProgress := false
+			for _, line := range jsonLines(t, stderr) {
+				status, message := progressOf(t, line)
+				if status == statusFailed && strings.Contains(message, want) {
+					foundProgress = true
+				}
+			}
+			if !foundProgress {
+				t.Errorf("progress lacks diagnostic %q:\n%s", want, stderr)
+			}
+
+			var failure bytes.Buffer
+			if exit := writeFailure(&failure, io.Discard, err); exit == 0 {
+				t.Fatal("build failure exited successfully")
+			}
+			doc := decode(t, failure.String())
+			detail, ok := doc["error"].(map[string]any)
+			if !ok || detail["code"] != codeBuildFailed || detail["message"] != want+"." {
+				t.Errorf("failure document = %v, want build_failed with %q", doc, want)
+			}
+		})
 	}
 }
 

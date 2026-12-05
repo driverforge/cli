@@ -372,6 +372,10 @@ func versioningNotConfiguredErr(what string) *clierr.UserError {
 // UI-agnostic) to friendly clierr.UserErrors so they render as a card and aren't
 // reported to Sentry. Anything else is a genuine failure and passes through.
 func buildErr(err error) error {
+	var diagnostic *c4z.BuildError
+	if errors.As(err, &diagnostic) {
+		return clierr.WrapT(err, "Build failed", diagnostic.Error(), "")
+	}
 	var warned *c4z.WarningsAsErrorsError
 	if errors.As(err, &warned) {
 		return clierr.Wrap(err, "Build failed: "+warned.Error(),

@@ -13,6 +13,7 @@ package c4z
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -429,6 +430,15 @@ func (b *builder) squishLua() error {
 	}
 	bundle, err := squish.Bundle(b.work, sq)
 	if err != nil {
+		var missing *squish.MissingSourceError
+		if errors.As(err, &missing) {
+			return &BuildError{
+				Code: codeMissingSquishSource,
+				File: filepath.Join(b.o.SrcDir, "squishy"),
+				Line: missing.Line,
+				Err:  err,
+			}
+		}
 		return err
 	}
 	b.sq, b.bundle = sq, bundle

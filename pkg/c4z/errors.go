@@ -2,6 +2,27 @@ package c4z
 
 import "fmt"
 
+// BuildError describes an anticipated build failure at a source location.
+// Code identifies the diagnostic. File names the original input, and Line is
+// one-based when available. Err supplies the message and retains its cause.
+type BuildError struct {
+	Code string
+	File string
+	Line int
+	Err  error
+}
+
+func (e *BuildError) Error() string {
+	if e.Line > 0 {
+		return fmt.Sprintf("%s(%d): error %s: %v", e.File, e.Line, e.Code, e.Err)
+	}
+	return fmt.Sprintf("%s: error %s: %v", e.File, e.Code, e.Err)
+}
+
+func (e *BuildError) Unwrap() error { return e.Err }
+
+const codeMissingSquishSource = "DFB001"
+
 // This file holds the anticipated, user-caused build failures as distinct error
 // types. The package stays UI-agnostic — it never imports the CLI's clierr — so
 // the CLI maps these to friendly UserErrors at its boundary (see cli.buildErr),

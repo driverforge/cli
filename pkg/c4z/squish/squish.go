@@ -10,7 +10,9 @@ package squish
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,7 +30,28 @@ type Squishy struct {
 	Main    string   // entry file, relative to the squishy dir
 	Modules []Module // in declaration order
 	Output  string   // declared output path (informational)
+
+	mainLine    int
+	moduleLines []int
 }
+
+// MissingSourceError identifies a file referenced by a Main or Module directive.
+// Line is zero when the declaration's source location is unavailable.
+type MissingSourceError struct {
+	Path   string
+	Module string // empty for Main
+	Line   int
+	Err    error
+}
+
+func (e *MissingSourceError) Error() string {
+	if e.Module == "" {
+		return fmt.Sprintf("Main references missing file %q", e.Path)
+	}
+	return fmt.Sprintf("module %q references missing file %q", e.Module, e.Path)
+}
+
+func (e *MissingSourceError) Unwrap() error { return e.Err }
 
 var (
 	reMain   = regexp.MustCompile(`^Main\s+"([^"]+)"`)
@@ -51,13 +74,14 @@ func ParseFile(path string) (Squishy, error) {
 // the upstream parser, which only recognises Main/Module/Output.
 func Parse(data []byte) Squishy {
 	var sq Squishy
-	for _, raw := range strings.Split(string(data), "\n") {
+	for i, raw := range strings.Split(string(data), "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "--") {
 			continue
 		}
 		if m := reMain.FindStringSubmatch(line); m != nil {
 			sq.Main = m[1]
+			sq.mainLine = i + 1
 			continue
 		}
 		if m := reModule.FindStringSubmatch(line); m != nil {
@@ -67,6 +91,7 @@ func Parse(data []byte) Squishy {
 				path = strings.ReplaceAll(m[1], ".", "/") + ".lua"
 			}
 			sq.Modules = append(sq.Modules, Module{Name: m[1], Path: path})
+			sq.moduleLines = append(sq.moduleLines, i+1)
 			continue
 		}
 		if m := reOutput.FindStringSubmatch(line); m != nil {
@@ -89,8 +114,15 @@ func Bundle(srcDir string, sq Squishy) ([]byte, error) {
 		return nil, fmt.Errorf("squishy: missing Main directive")
 	}
 	var buf bytes.Buffer
-	for _, m := range sq.Modules {
+	for i, m := range sq.Modules {
 		data, err := os.ReadFile(filepath.Join(srcDir, filepath.FromSlash(m.Path)))
+		if errors.Is(err, fs.ErrNotExist) {
+			var line int
+			if i < len(sq.moduleLines) {
+				line = sq.moduleLines[i]
+			}
+			return nil, &MissingSourceError{Path: m.Path, Module: m.Name, Line: line, Err: err}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("squish module %q: %w", m.Name, err)
 		}
@@ -101,6 +133,9 @@ func Bundle(srcDir string, sq Squishy) ([]byte, error) {
 		buf.WriteString(" end)\n")
 	}
 	main, err := os.ReadFile(filepath.Join(srcDir, filepath.FromSlash(sq.Main)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, &MissingSourceError{Path: sq.Main, Line: sq.mainLine, Err: err}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("squish main %q: %w", sq.Main, err)
 	}
