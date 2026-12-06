@@ -82,6 +82,16 @@ func Execute() (code int) {
 		errreport.Handle(err, lastInvocation, os.Stderr)
 		return exitFor(err)
 	}
+	if flagNoUpdateCheck || structured() {
+		return 0
+	}
+	// Cobra handles these flags before the command hooks run.
+	help, _ := cmd.Flags().GetBool("help")
+	version, _ := cmd.Flags().GetBool("version")
+	if help || (cmd.Version != "" && version) {
+		updatecheck.StartBackground(cmd.Context(), buildinfo.Version, false)
+		updatecheck.Notify(buildinfo.Version, os.Stderr)
+	}
 	return 0
 }
 
@@ -98,9 +108,8 @@ keeps text output.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		// Version enables cobra's root --version flag. It prints and exits
-		// before any hooks run, so it skips the consent prompt and update
-		// check — the `version` subcommand stays the richer report (it adds
-		// the selected controller's versions).
+		// before any command hooks run. The `version` subcommand adds the
+		// selected controller's versions.
 		Version: buildinfo.Version,
 		// Runs before any command. On first interactive launch it prompts once
 		// for metrics consent, then initialises the (possibly disabled) client.
@@ -138,8 +147,8 @@ keeps text output.`,
 		// Runs only after a command succeeds (skipped on error). Prints a
 		// "newer version available" notice when appropriate.
 		PersistentPostRun: func(cmd *cobra.Command, _ []string) {
-			if flagNoUpdateCheck || structured() || isAuthOrMetaCmd(cmd) || ownsTheUpdateStory(cmd) {
-				return // don't nag on meta/auth/org commands
+			if flagNoUpdateCheck || structured() || ownsTheUpdateStory(cmd) {
+				return
 			}
 			updatecheck.Notify(buildinfo.Version, os.Stderr)
 		},
@@ -160,9 +169,6 @@ keeps text output.`,
 	return root
 }
 
-// isAuthOrMetaCmd reports whether a command is a meta, auth, or org-context
-// command — for these we skip the metrics-consent prompt and update-check nag
-// (they're session/plumbing, and several drive their own interactive UI).
 // ownsTheUpdateStory reports whether a command has already told the user
 // everything the post-run update notice would.
 //
@@ -173,6 +179,7 @@ keeps text output.`,
 // metrics consent prompt, and `upgrade` does real work worth measuring.
 func ownsTheUpdateStory(cmd *cobra.Command) bool { return cmd.Name() == "upgrade" }
 
+// isAuthOrMetaCmd identifies commands that skip the metrics-consent prompt.
 func isAuthOrMetaCmd(cmd *cobra.Command) bool {
 	switch cmd.Name() {
 	case "version", "help", "completion", "login", "logout", "whoami":
