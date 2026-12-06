@@ -11,6 +11,26 @@ controllers, and hot-swaps Lua without a device reload.
 **<https://go.driverforge.com/cli>** — this README is for people
 working **on** the CLI itself.
 
+## Run a driver locally
+
+From an initialized driver project, sign in with `driverforge login` and
+select a development controller with `driverforge device select`. Install Lua
+5.1 or LuaJIT, then start a session:
+
+```sh
+driverforge run
+```
+
+The command temporarily replaces the driver on the selected controller with
+a stub. The stub forwards controller callbacks to the local Lua process and
+executes its C4 calls on the controller. Saving a source file reloads the
+local driver. Use `--lua` to choose an interpreter, `--device` to choose a
+controller, or `--debug` to connect to a listening MobDebug debugger.
+
+Press Ctrl+C to end the session, then run `driverforge deploy` to restore the
+driver. Start with `--deploy-on-exit` to build and restore it automatically
+when the session stops. See `driverforge run --help` for all options.
+
 ## Prerequisites
 
 - A recent [Go](https://go.dev) toolchain — the minimum version is pinned in

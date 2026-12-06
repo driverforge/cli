@@ -55,14 +55,8 @@ costs a LAN round trip. The cloud connection stays up as the fallback.
 
 Ctrl+C stops it; run 'driverforge deploy' to restore your driver, or pass
 --deploy-on-exit to have run deploy it for you when it stops.`,
-		Args:   cobra.NoArgs,
-		Hidden: !experimental("run"),
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !experimental("run") {
-				return clierr.WithCode(clierr.UserT("Not available yet",
-					"driverforge run isn't available in this release",
-					"it's coming soon"), codeNotAvailable)
-			}
 			return runLocally(cmd, o)
 		},
 	}
