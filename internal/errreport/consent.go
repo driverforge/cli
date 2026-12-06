@@ -5,9 +5,12 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	"golang.org/x/term"
 
+	"github.com/driverforge/cli/internal/agentmode"
+	"github.com/driverforge/cli/internal/auth"
 	"github.com/driverforge/cli/internal/clierr"
 	"github.com/driverforge/cli/internal/metrics"
 	"github.com/driverforge/cli/internal/ui"
@@ -35,8 +38,17 @@ func optedOut() bool {
 
 func enabled() bool { return resolveDSN() != "" && !optedOut() }
 
-func interactive() bool {
-	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+type reportPrompts struct {
+	choice        func() string
+	wantsFollowUp func() bool
+	email         func(suggested string) (string, error)
+}
+
+func terminalPrompts() reportPrompts {
+	if agentmode.Structured() || !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
+		return reportPrompts{}
+	}
+	return reportPrompts{choice: promptChoice, wantsFollowUp: promptFollowUp, email: promptEmail}
 }
 
 // Handle offers to report a returned command error to Sentry, honouring the
@@ -45,7 +57,7 @@ func Handle(err error, inv Invocation, out io.Writer) {
 	if !enabled() || !Reportable(err) {
 		return
 	}
-	dispatch(err, nil, inv, out)
+	dispatch(err, nil, inv, out, terminalPrompts())
 }
 
 // ReportQuietly reports err only when the user has already agreed to error
@@ -57,7 +69,7 @@ func ReportQuietly(err error, inv Invocation) string {
 	if !enabled() || !Reportable(err) || metrics.Load().ErrorReportingConsent != metrics.ConsentGranted {
 		return ""
 	}
-	return send(err, nil, inv)
+	return send(err, nil, inv, "")
 }
 
 // ReportPanicQuietly is ReportQuietly for a recovered panic. Like HandlePanic
@@ -67,7 +79,7 @@ func ReportPanicQuietly(recovered any, inv Invocation) string {
 	if !enabled() || metrics.Load().ErrorReportingConsent != metrics.ConsentGranted {
 		return ""
 	}
-	return send(fmt.Errorf("panic: %v", recovered), debug.Stack(), inv)
+	return send(fmt.Errorf("panic: %v", recovered), debug.Stack(), inv, "")
 }
 
 // HandlePanic reports a recovered panic (always a candidate — it's a crash).
@@ -79,37 +91,48 @@ func HandlePanic(recovered any, inv Invocation, out io.Writer) {
 	if !enabled() {
 		return
 	}
-	dispatch(fmt.Errorf("panic: %v", recovered), debug.Stack(), inv, out)
+	dispatch(fmt.Errorf("panic: %v", recovered), debug.Stack(), inv, out, terminalPrompts())
 }
 
 // dispatch applies the consent decision and reports if allowed. stack is the
 // panic-time goroutine stack (nil for ordinary errors).
-func dispatch(err error, stack []byte, inv Invocation, out io.Writer) {
-	switch metrics.Load().ErrorReportingConsent {
-	case metrics.ConsentDenied:
-		return
-	case metrics.ConsentGranted:
-		report(err, stack, inv, out)
+func dispatch(err error, stack []byte, inv Invocation, out io.Writer, prompts reportPrompts) {
+	consent := metrics.Load().ErrorReportingConsent
+	if consent == metrics.ConsentDenied {
 		return
 	}
-	if !interactive() {
-		return // can't ask; don't send
+	if consent != metrics.ConsentGranted {
+		if prompts.choice == nil {
+			return
+		}
+		switch prompts.choice() {
+		case "send":
+		case "always":
+			persist(metrics.ConsentGranted)
+		case "never":
+			persist(metrics.ConsentDenied)
+			return
+		default:
+			return
+		}
 	}
-	switch promptChoice() {
-	case "send":
-		report(err, stack, inv, out)
-	case "always":
-		persist(metrics.ConsentGranted)
-		report(err, stack, inv, out)
-	case "never":
-		persist(metrics.ConsentDenied)
+
+	if id := send(err, stack, inv, prompts.contactEmail()); id != "" {
+		fmt.Fprintf(out, "Reported. Reference: %s\n", id)
 	}
 }
 
-func report(err error, stack []byte, inv Invocation, out io.Writer) {
-	if id := send(err, stack, inv); id != "" {
-		fmt.Fprintf(out, "Reported. Reference: %s\n", id)
+func (p reportPrompts) contactEmail() string {
+	if p.wantsFollowUp == nil || !p.wantsFollowUp() {
+		return ""
 	}
+	// Use the locally stored email without refreshing the session during a crash.
+	creds, _ := auth.Load()
+	answer, err := p.email(strings.TrimSpace(creds.Email))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(answer)
 }
 
 func persist(state string) {
@@ -129,4 +152,15 @@ func promptChoice() string {
 		return "no"
 	}
 	return choice
+}
+
+func promptFollowUp() bool {
+	yes, err := ui.Confirm("Want us to keep you posted?",
+		"You can share your email address with this report so the Driverforge team can contact you about it.", false)
+	return err == nil && yes
+}
+
+func promptEmail(suggested string) (string, error) {
+	return ui.PromptOptional("Email address for follow-up",
+		"Leave it blank to send the report without your email address.", suggested)
 }

@@ -61,33 +61,34 @@ type Invocation struct {
 // precisely attributable; the arg count and set flag names (never values) go in
 // extras. stack, when non-empty, is the panic-time goroutine stack captured in
 // the recover (the SDK's own capture would be useful too, but this one is
-// guaranteed to include the panic origin frames).
-func send(err error, stack []byte, inv Invocation) string {
+// guaranteed to include the panic origin frames). email is supplied only
+// when the user has chosen to share it for this report.
+func send(err error, stack []byte, inv Invocation, email string) string {
 	if !ensureInit() {
 		return ""
 	}
-	var id *sentry.EventID
-	sentry.WithScope(func(scope *sentry.Scope) {
-		scope.SetTag("command", orUnknown(inv.Command))
-		scope.SetTag("os", runtime.GOOS)
-		scope.SetTag("arch", runtime.GOARCH)
-		scope.SetTag("driverforge.version", buildinfo.Version)
-		details := sentry.Context{}
-		if inv.ArgCount > 0 {
-			details["argCount"] = inv.ArgCount
-		}
-		if len(inv.Flags) > 0 {
-			details["flags"] = inv.Flags
-		}
-		if len(details) > 0 {
-			scope.SetContext("invocation", details)
-		}
-		if len(stack) > 0 {
-			scope.SetContext("panic", sentry.Context{"stack": string(stack)})
-		}
-		id = sentry.CaptureException(err)
-	})
-	sentry.Flush(2 * time.Second)
+	hub := sentry.CurrentHub().Clone()
+	scope := hub.Scope()
+	scope.SetUser(sentry.User{Email: email})
+	scope.SetTag("command", orUnknown(inv.Command))
+	scope.SetTag("os", runtime.GOOS)
+	scope.SetTag("arch", runtime.GOARCH)
+	scope.SetTag("driverforge.version", buildinfo.Version)
+	details := sentry.Context{}
+	if inv.ArgCount > 0 {
+		details["argCount"] = inv.ArgCount
+	}
+	if len(inv.Flags) > 0 {
+		details["flags"] = inv.Flags
+	}
+	if len(details) > 0 {
+		scope.SetContext("invocation", details)
+	}
+	if len(stack) > 0 {
+		scope.SetContext("panic", sentry.Context{"stack": string(stack)})
+	}
+	id := hub.CaptureException(err)
+	hub.Flush(2 * time.Second)
 	if id == nil {
 		return ""
 	}

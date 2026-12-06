@@ -99,7 +99,10 @@ squishy ──────────┘                       ▶ encrypt (opt
 **CLI self-telemetry (opt-in, best-effort, never blocks a command):**
 - **Sentry** — crash reporting. **Rule:** anticipated, user-facing conditions are modelled as
   `clierr.UserError` and are **never** reported; only unexpected errors are. Each report is
-  asked about first, unless the user chose "always" or "never"; disabled by
+  asked about first, unless the user chose "always" or "never". When sending a report
+  interactively, the user can share an email address for follow-up on that report.
+  The form suggests the email address from the local sign-in when available.
+  Reporting is disabled by
   `DRIVERFORGE_NO_ERROR_REPORTING` or `CI`. `DO_NOT_TRACK` does not affect it.
 - **Mixpanel** (product events) and **Grafana Cloud / OTLP** (technical metrics) — consent-gated;
   disabled by `DO_NOT_TRACK` or `CI`. Events are sent in the background as
