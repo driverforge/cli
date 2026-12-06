@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/muesli/termenv"
 	"golang.org/x/term"
 
 	"github.com/driverforge/cli/internal/background"
@@ -167,7 +169,16 @@ func latestFromManifest(ctx context.Context, url string) (string, error) {
 // formatNotice points at `driverforge upgrade`, which replaces the binary in
 // place and, where it can't, prints the package manager's command itself.
 func formatNotice(current, latest string) string {
-	return fmt.Sprintf("\ndriverforge %s is available (you have %s). Upgrade: driverforge upgrade", latest, current)
+	currentVersion := strings.TrimPrefix(strings.TrimSpace(current), "v")
+	currentTag := "v" + currentVersion
+	latestTag := "v" + strings.TrimPrefix(strings.TrimSpace(latest), "v")
+	changes := "https://github.com/driverforge/cli/compare/" + url.PathEscape(currentTag) + "..." + url.PathEscape(latestTag) + "?diff=unified&w"
+	label := "What's new since " + currentVersion
+	link := label + ": " + changes
+	if terminal := os.Getenv("TERM"); terminal != "" && terminal != "dumb" {
+		link = termenv.Hyperlink(changes, label)
+	}
+	return fmt.Sprintf("\ndriverforge %s is available (you have %s). Upgrade: driverforge upgrade\n%s", latest, current, link)
 }
 
 // upgradeHint returns the right upgrade command for how this binary was

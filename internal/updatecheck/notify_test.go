@@ -49,8 +49,9 @@ func seedCache(t *testing.T, latest string) {
 // the upgrade command, and makes no network call.
 func TestNotifyPrintsNoticeFromCacheWithoutNetwork(t *testing.T) {
 	clearOptOuts(t)
+	t.Setenv("TERM", "xterm-256color")
 	isolateCache(t)
-	seedCache(t, "1.5.0")
+	seedCache(t, "v1.5.0")
 	hits, _ := manifestServing(t, "9.9.9")
 
 	var buf bytes.Buffer
@@ -62,6 +63,14 @@ func TestNotifyPrintsNoticeFromCacheWithoutNetwork(t *testing.T) {
 	}
 	if !strings.Contains(out, "Upgrade: driverforge upgrade") {
 		t.Errorf("notice should point at `driverforge upgrade`, got %q", out)
+	}
+	const changeURL = "https://github.com/driverforge/cli/compare/v1.4.0...v1.5.0?diff=unified&w"
+	if !strings.Contains(out, "\x1b]8;;"+changeURL+"\x1b\\What's new since 1.4.0") {
+		t.Errorf("notice should link to changes between the two versions, got %q", out)
+	}
+	t.Setenv("TERM", "dumb")
+	if plain := formatNotice("1.4.0", "v1.5.0"); !strings.Contains(plain, "What's new since 1.4.0: "+changeURL) {
+		t.Errorf("notice should show the URL on a dumb terminal, got %q", plain)
 	}
 	if hits() != 0 {
 		t.Errorf("Notify touched the network (%d hits)", hits())
