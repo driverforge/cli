@@ -61,6 +61,7 @@ func TestValidateReportsProxySetAndUnguardedCalls(t *testing.T) {
 end
 C4:GetDriverConfigInfoById() -- driverforge:ignore-os
 C4:GetDriverConfigInfoById()
+LUA_ACTION = { A = function() end }
 `)
 	out, code := runCompatibilityCommand(t, dir, "validate")
 	report := failedValidation(t, out, code)

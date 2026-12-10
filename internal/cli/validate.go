@@ -22,6 +22,7 @@ type validationIssue struct {
 	Line    int    `json:"line,omitempty"`
 	Call    string `json:"call,omitempty"`
 	Since   string `json:"since,omitempty"`
+	Name    string `json:"name,omitempty"`
 }
 
 type validationOut struct {
@@ -34,15 +35,37 @@ type validationOut struct {
 	Warnings        []validationIssue `json:"warnings"`
 }
 
+// addIssue records an issue once: checks that share parsed Lua each report a
+// file that fails to parse.
+func (r *validationOut) addIssue(issue validationIssue) {
+	same := func(other validationIssue) bool {
+		if issue.Code == "lua_parse_error" {
+			// Each check's parser words the error differently.
+			return other.Code == issue.Code && other.File == issue.File
+		}
+		return other == issue
+	}
+	if !slices.ContainsFunc(r.Issues, same) {
+		r.Issues = append(r.Issues, issue)
+	}
+}
+
+// validationChecks selects which checks a validate run performs.
+type validationChecks struct {
+	proxies, os, xml, globals bool
+}
+
+var allValidationChecks = validationChecks{proxies: true, os: true, xml: true, globals: true}
+
 func newValidateCmd() *cobra.Command {
 	var manifest string
 	var versions bool
 	cmd := &cobra.Command{
 		Use:   "validate",
-		Short: "Validate the driver's proxy declarations and Control4 OS compatibility",
+		Short: "Validate the driver's proxies, Control4 OS compatibility, driver.xml and globals",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return validateProject(cmd, manifest, false)
+			return validateProject(cmd, manifest, allValidationChecks)
 		},
 	}
 	cmd.PersistentFlags().StringVar(&manifest, "c4zproj", "", "path to the driver manifest (auto-detected when omitted)")
@@ -54,15 +77,31 @@ func newValidateCmd() *cobra.Command {
 			if versions {
 				return c4api.WriteVersions(cmd.OutOrStdout())
 			}
-			return validateProject(cmd, manifest, true)
+			return validateProject(cmd, manifest, validationChecks{os: true})
 		},
 	}
 	osCmd.Flags().BoolVar(&versions, "api-versions", false, "write the generated DriverWorks API versions as JSON")
-	cmd.AddCommand(osCmd)
+	xmlCmd := &cobra.Command{
+		Use:   "xml",
+		Short: "Check driver.xml's properties, actions and conditionals against the Lua",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return validateProject(cmd, manifest, validationChecks{xml: true})
+		},
+	}
+	globalsCmd := &cobra.Command{
+		Use:   "globals",
+		Short: "Report reads of globals that no build defines",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return validateProject(cmd, manifest, validationChecks{globals: true})
+		},
+	}
+	cmd.AddCommand(osCmd, xmlCmd, globalsCmd)
 	return cmd
 }
 
-func validateProject(cmd *cobra.Command, manifest string, osOnly bool) error {
+func validateProject(cmd *cobra.Command, manifest string, checks validationChecks) error {
 	proj, err := requireProjectManifest(flagProjectDir, manifest)
 	if err != nil {
 		return err
@@ -77,13 +116,33 @@ func validateProject(cmd *cobra.Command, manifest string, osOnly bool) error {
 	report := validationOut{
 		Issues: []validationIssue{}, Warnings: []validationIssue{},
 	}
-	if !osOnly {
+	if checks.proxies {
 		if err := validateProxies(proj, cfg.Proxies, &report); err != nil {
 			return err
 		}
 	}
-	if err := validateOS(proj, cfg, &report); err != nil {
-		return err
+	if checks.os {
+		if err := validateOS(proj, cfg, &report); err != nil {
+			return err
+		}
+	}
+	if checks.xml || checks.globals {
+		program, err := loadLuaProgram(proj, cfg)
+		if err != nil {
+			return err
+		}
+		if checks.xml {
+			xmlFile, xml, err := readDriverXML(proj)
+			if err != nil {
+				return err
+			}
+			if err := validateXML(xmlFile, xml, program, &report); err != nil {
+				return err
+			}
+		}
+		if checks.globals {
+			validateGlobals(program, &report)
+		}
 	}
 	report.Valid = len(report.Issues) == 0
 	if !report.Valid {
@@ -95,14 +154,27 @@ func validateProject(cmd *cobra.Command, manifest string, osOnly bool) error {
 	})
 }
 
+// readDriverXML returns driver.xml's project-relative path and contents.
+func readDriverXML(proj project.Project) (string, []byte, error) {
+	file := filepath.Join(proj.SrcDir, "driver.xml")
+	xml, err := os.ReadFile(file)
+	if err != nil {
+		return "", nil, clierr.WithCode(clierr.Wrap(err, "couldn't read driver.xml", "check the driver source directory"), codeInvalidConfig)
+	}
+	relative, err := filepath.Rel(proj.Dir, file)
+	if err != nil {
+		return "", nil, err
+	}
+	return filepath.ToSlash(relative), xml, nil
+}
+
 func validateProxies(proj project.Project, targets []string, report *validationOut) error {
 	if err := validateCompatibility(driverforgeconfig.Compatibility{Proxies: targets}); err != nil {
 		return clierr.WithCode(clierr.Wrap(err, "invalid project proxies", "check proxies in .driverforge/config.json"), codeInvalidConfig)
 	}
-	file := filepath.Join(proj.SrcDir, "driver.xml")
-	xml, err := os.ReadFile(file)
+	file, xml, err := readDriverXML(proj)
 	if err != nil {
-		return clierr.WithCode(clierr.Wrap(err, "couldn't read driver.xml", "check the driver source directory"), codeInvalidConfig)
+		return err
 	}
 	authored, err := readAuthoredCompatibility(xml)
 	if err != nil {
@@ -116,11 +188,7 @@ func validateProxies(proj project.Project, targets []string, report *validationO
 		})
 		return nil
 	}
-	relative, err := filepath.Rel(proj.Dir, file)
-	if err != nil {
-		return err
-	}
-	report.Issues = append(report.Issues, proxyDifferences(filepath.ToSlash(relative), report.TargetProxies, authored.Proxies)...)
+	report.Issues = append(report.Issues, proxyDifferences(file, report.TargetProxies, authored.Proxies)...)
 	return nil
 }
 
@@ -134,12 +202,12 @@ func proxyDifferences(file string, targets, declared []string) []validationIssue
 	var issues []validationIssue
 	for _, target := range targets {
 		if !slices.Contains(declared, target) {
-			issues = append(issues, validationIssue{"proxy_missing", fmt.Sprintf("configured proxy %q is absent from driver.xml", target), file, 0, "", ""})
+			issues = append(issues, validationIssue{Code: "proxy_missing", Message: fmt.Sprintf("configured proxy %q is absent from driver.xml", target), File: file})
 		}
 	}
 	for _, proxy := range declared {
 		if !slices.Contains(targets, proxy) {
-			issues = append(issues, validationIssue{"proxy_unconfigured", fmt.Sprintf("driver.xml declares proxy %q which is absent from project config", proxy), file, 0, "", ""})
+			issues = append(issues, validationIssue{Code: "proxy_unconfigured", Message: fmt.Sprintf("driver.xml declares proxy %q which is absent from project config", proxy), File: file})
 		}
 	}
 	return issues
@@ -149,7 +217,7 @@ func validationFailure(cmd *cobra.Command, report validationOut) error {
 	if !structured() {
 		renderValidation(textOut(cmd), report)
 	}
-	return newCmdErr(codeValidationFailed, "driver compatibility checks failed", "fix the reported files or update the project's compatibility declarations").
+	return newCmdErr(codeValidationFailed, "driver checks failed", "fix the reported files, or correct driver.xml or .driverforge/config.json where they declare the wrong thing").
 		with("validation", report).asUserError()
 }
 
@@ -161,7 +229,7 @@ func renderValidation(out io.Writer, report validationOut) {
 		fmt.Fprintln(out, "⚠ "+validationMessage(warning))
 	}
 	if report.Valid {
-		fmt.Fprintln(out, "✓ Driver compatibility checks passed")
+		fmt.Fprintln(out, "✓ Driver checks passed")
 	}
 }
 

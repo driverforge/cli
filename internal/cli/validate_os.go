@@ -2,10 +2,7 @@ package cli
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/driverforge/cli/internal/control4os"
 	"github.com/driverforge/cli/internal/driverforgeconfig"
@@ -30,22 +27,7 @@ func validateOS(proj project.Project, cfg *driverforgeconfig.Config, report *val
 		return err
 	}
 	scan := osValidation{minimum: minimum, report: report}
-	err = filepath.WalkDir(proj.SrcDir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() && entry.Name() != "." && strings.HasPrefix(entry.Name(), ".") && path != proj.SrcDir {
-			return filepath.SkipDir
-		}
-		if !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".lua") {
-			return nil
-		}
-		rel, err := filepath.Rel(proj.Dir, path)
-		if err != nil {
-			return err
-		}
-		return scan.checkFile(path, filepath.ToSlash(rel))
-	})
+	err = walkLua(proj, scan.checkFile)
 	if err != nil {
 		return err
 	}
@@ -68,7 +50,7 @@ func (s *osValidation) checkFile(path, relative string) error {
 	}
 	calls, err := control4os.Calls(data, relative)
 	if err != nil {
-		s.report.Issues = append(s.report.Issues, validationIssue{Code: "lua_parse_error", Message: err.Error(), File: relative})
+		s.report.addIssue(validationIssue{Code: "lua_parse_error", Message: err.Error(), File: relative})
 		return nil
 	}
 	for _, call := range calls {
