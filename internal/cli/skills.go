@@ -98,8 +98,9 @@ func newSkillsInstallCmd() *cobra.Command {
 		Use:   "install [skill...]",
 		Short: "Install skills into a coding agent's skills directory",
 		Long: `Install skills (all of them by default) into .agents/skills at the root of
-the current git repository, the skills directory coding agents read. Commit it,
-and everyone working on the driver gets the same skills. --global installs into
+the current git repository, the skills directory that Codex, GitHub Copilot,
+Gemini CLI, OpenCode and Cursor read. Commit it, and everyone working on the
+driver gets the same skills. --global installs into
 ~/.agents/skills for every project instead; --path installs anywhere.
 
 Claude Code reads only .claude/skills, so when .claude exists at the same root

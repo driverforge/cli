@@ -7,6 +7,9 @@ metadata:
 
 # Working on the dev controller
 
+First read [references/driverforge-rules.md](references/driverforge-rules.md).
+It applies throughout.
+
 The driver runs on a Control4 controller, not here. You can't step through it, but
 every callback the runtime makes into the driver, every log line and every error
 reaches Driverforge, and `driverforge logs|errors|events|get` reads them back.
@@ -38,16 +41,8 @@ Run these once per session, before the loop.
    with `not_initialised`, the driver isn't set up: follow "Setting up a driver"
    in [references/instrumenting.md](references/instrumenting.md).
 
-Under a coding agent every command writes one JSON document to stdout and never
-prompts. Parse it; don't scrape text.
-
 Use `driverforge run` for an isolated development run. Before shipping, run
-`driverforge validate` against the project's declared compatibility targets.
-
-When looking up DriverWorks APIs for a project, read `.driverforge/config.json`
-and pass the oldest release in `supportedOs` as `controllerOsVersion` to both
-`search_control4_docs` and `get_control4_doc`. If the project has no declaration,
-use the authored `<minimum_os_version>` or ask the developer for the target OS.
+`driverforge validate`.
 
 ## 3. Jobs
 

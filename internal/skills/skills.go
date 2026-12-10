@@ -19,8 +19,18 @@ import (
 	"strings"
 )
 
-//go:embed all:anvil-driver-dev-cycle all:c4-controller
+//go:embed all:anvil-driver-dev-cycle all:c4-controller all:c4-pr-review all:c4-review-driver
 var content embed.FS
+
+// sharedRules is written into every current skill as RulesPath, so each
+// installed skill stands alone. Retired skills keep the files they shipped
+// with: an unedited legacy install is recognised by matching them exactly.
+//
+//go:embed driverforge-rules.md
+var sharedRules []byte
+
+// RulesPath is where each installed skill finds the shared rules.
+const RulesPath = "references/driverforge-rules.md"
 
 // Marker is the file Install writes into every skill it installs. It proves a
 // directory is one this CLI owns, so a reinstall may replace it.
@@ -87,6 +97,9 @@ func embeddedFiles(name, cliVersion string) (map[string][]byte, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("skills: reading %s: %w", name, err)
+	}
+	if Replacement(name) == name {
+		files[RulesPath] = bytes.ReplaceAll(sharedRules, []byte(versionPlaceholder), []byte(cliVersion))
 	}
 	return files, nil
 }

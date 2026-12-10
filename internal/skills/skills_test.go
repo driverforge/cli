@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,42 +16,86 @@ func TestListReadsFrontmatter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].Name != devCycle {
-		t.Fatalf("List() = %+v, want the one dev-cycle skill", list)
+	var names []string
+	for _, skill := range list {
+		names = append(names, skill.Name)
+		if !strings.Contains(skill.Description, "Control4 driver") {
+			t.Errorf("%s description = %q", skill.Name, skill.Description)
+		}
 	}
-	if !strings.Contains(list[0].Description, "Control4 driver") {
-		t.Errorf("description = %q", list[0].Description)
+	if want := []string{devCycle, "c4-pr-review", "c4-review-driver"}; !slices.Equal(names, want) {
+		t.Fatalf("List() = %v, want %v", names, want)
+	}
+}
+
+// shipped returns every current skill's name.
+func shipped(t *testing.T) []string {
+	t.Helper()
+	list, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, skill := range list {
+		names = append(names, skill.Name)
+	}
+	return names
+}
+
+func TestEverySkillShipsAndLinksTheSharedRules(t *testing.T) {
+	for _, name := range shipped(t) {
+		files, err := Files(name, "1.2.3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(files[RulesPath]) != string(sharedRules) {
+			t.Errorf("%s doesn't ship %s", name, RulesPath)
+		}
+		if !slices.Contains(markdownLinks(string(files["SKILL.md"])), RulesPath) {
+			t.Errorf("%s/SKILL.md doesn't link %s", name, RulesPath)
+		}
+	}
+	legacy, err := embeddedFiles("anvil-driver-dev-cycle", "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := legacy[RulesPath]; ok {
+		t.Error("the retired skill must keep exactly the files it shipped with")
 	}
 }
 
 func TestFilesStampTheCLIVersion(t *testing.T) {
-	files, err := Files(devCycle, "1.2.3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rel, b := range files {
-		if strings.Contains(string(b), versionPlaceholder) {
-			t.Errorf("%s still holds the version placeholder", rel)
+	for _, name := range shipped(t) {
+		files, err := Files(name, "1.2.3")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !strings.Contains(string(files["SKILL.md"]), `driverforge-cli: "1.2.3"`) {
-		t.Error("SKILL.md frontmatter doesn't carry the CLI version")
+		for rel, b := range files {
+			if strings.Contains(string(b), versionPlaceholder) {
+				t.Errorf("%s/%s still holds the version placeholder", name, rel)
+			}
+		}
+		if !strings.Contains(string(files["SKILL.md"]), `driverforge-cli: "1.2.3"`) {
+			t.Errorf("%s/SKILL.md frontmatter doesn't carry the CLI version", name)
+		}
 	}
 }
 
 func TestFilesLinkOnlyToFilesThatExist(t *testing.T) {
-	files, err := Files(devCycle, "dev")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rel, b := range files {
-		for _, link := range markdownLinks(string(b)) {
-			if strings.Contains(link, "://") {
-				continue
-			}
-			target := filepath.ToSlash(filepath.Join(filepath.Dir(rel), link))
-			if _, ok := files[target]; !ok {
-				t.Errorf("%s links to %s, which the skill doesn't ship", rel, link)
+	for _, name := range shipped(t) {
+		files, err := Files(name, "dev")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rel, b := range files {
+			for _, link := range markdownLinks(string(b)) {
+				if strings.Contains(link, "://") {
+					continue
+				}
+				target := filepath.ToSlash(filepath.Join(filepath.Dir(rel), link))
+				if _, ok := files[target]; !ok {
+					t.Errorf("%s/%s links to %s, which the skill doesn't ship", name, rel, link)
+				}
 			}
 		}
 	}
