@@ -93,27 +93,9 @@ func runSDKUpdate(ctx context.Context, out io.Writer, proj project.Project, cfg 
 		return err
 	}
 
-	newCfg := *cfg
-	newCfg.SDKVersion = target
-	cfgBytes, err := driverforgeconfig.Marshal(newCfg)
+	changes, err := sdkFileChanges(proj, cfg, target, bundle)
 	if err != nil {
 		return err
-	}
-
-	var changes []initdriver.Change
-	vendorCh, ok, err := fileChange(proj.Dir, initdriver.VendorBundlePath(proj.SrcDir, cfg.SDKDir), bundle)
-	if err != nil {
-		return err
-	}
-	if ok {
-		changes = append(changes, vendorCh)
-	}
-	cfgCh, ok, err := fileChange(proj.Dir, driverforgeconfig.Path(proj.Dir), cfgBytes)
-	if err != nil {
-		return err
-	}
-	if ok {
-		changes = append(changes, cfgCh)
 	}
 	if len(changes) == 0 {
 		fmt.Fprintf(out, "\n%s\n", ui.Success(fmt.Sprintf("Already on Driverforge SDK %s — nothing to update.", target)))
@@ -132,6 +114,57 @@ func runSDKUpdate(ctx context.Context, out io.Writer, proj project.Project, cfg 
 	}
 	fmt.Fprintf(out, "\n%s\n", ui.Celebrate(fmt.Sprintf("Updated to Driverforge SDK %s!", target)))
 	return nil
+}
+
+func sdkFileChanges(proj project.Project, cfg *driverforgeconfig.Config, target string, bundle []byte) ([]initdriver.Change, error) {
+	newCfg := *cfg
+	newCfg.SDKVersion = target
+	cfgBytes, err := driverforgeconfig.Marshal(newCfg)
+	if err != nil {
+		return nil, err
+	}
+
+	var changes []initdriver.Change
+	vendorCh, ok, err := fileChange(proj.Dir, initdriver.VendorBundlePath(proj.SrcDir, cfg.SDKDir), bundle)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		changes = append(changes, vendorCh)
+	}
+	cfgCh, ok, err := fileChange(proj.Dir, driverforgeconfig.Path(proj.Dir), cfgBytes)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		changes = append(changes, cfgCh)
+	}
+	return changes, nil
+}
+
+func applySDKUpdate(ctx context.Context, out io.Writer, proj project.Project, cfg *driverforgeconfig.Config, target, branch string) ([]string, error) {
+	if err := requireCleanTree(ctx, proj.Dir, "The SDK upgrade"); err != nil {
+		return nil, err
+	}
+	bundle, err := fetchSDK(ctx, out, target)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := sdkFileChanges(proj, cfg, target, bundle)
+	if err != nil || len(changes) == 0 {
+		return nil, err
+	}
+	if err := requireCleanTree(ctx, proj.Dir, "The SDK upgrade"); err != nil {
+		return nil, err
+	}
+	if err := executeFileChanges(ctx, out, proj, branch, "", changes); err != nil {
+		return nil, err
+	}
+	files := make([]string, 0, len(changes))
+	for _, change := range changes {
+		files = append(files, change.RelPath)
+	}
+	return files, nil
 }
 
 // branchIntent is the branch wizard runSDKUpdate consults. It is a variable so

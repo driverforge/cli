@@ -1,17 +1,16 @@
-// Package driverforgeconfig reads and writes .driverforge/config.json — the committed record
-// of a driver's Driverforge integration that `driverforge init` writes. It is the explicit
-// "this project is set up for Driverforge" marker (replacing fragile source-sniffing)
-// and carries the metadata re-runs need: the linked project, the embedded SDK
-// version, build targets, and logger. It holds NO secrets — the API key is
-// inlined in the driver; only the project reference is recorded here, so the file
-// is safe to commit and share across a team.
+// Package driverforgeconfig reads and writes .driverforge/config.json, the
+// committed record of a driver's template and Driverforge integration. Init
+// records the linked project, SDK version, build targets and logger. The
+// project reference is stored by slug and the API key stays in the driver.
 package driverforgeconfig
 
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/driverforge/cli/internal/clierr"
 )
@@ -34,15 +33,23 @@ type Project struct {
 // Config is the on-disk .driverforge/config.json document. It records org/project by
 // slug — UUIDs are an internal graph detail the CLI resolves on demand, so they
 // aren't persisted here.
+// Compatibility describes which Controller OS releases and proxies the driver targets.
+type Compatibility struct {
+	SupportedOS []string `json:"supportedOs,omitempty"`
+	Proxies     []string `json:"proxies,omitzero"`
+}
+
 type Config struct {
-	Schema       int      `json:"schema"`
-	Org          string   `json:"org"` // organization slug
-	Project      Project  `json:"project"`
-	SDKVersion   string   `json:"sdkVersion"`
-	SDKDir       string   `json:"sdkDir,omitempty"`
-	BuildTargets []string `json:"buildTargets"`
-	Logger       string   `json:"logger,omitempty"`
-	Entry        string   `json:"entry"`
+	Compatibility
+	Template     *Template `json:"template,omitempty"`
+	Schema       int       `json:"schema"`
+	Org          string    `json:"org"` // organization slug
+	Project      Project   `json:"project"`
+	SDKVersion   string    `json:"sdkVersion"`
+	SDKDir       string    `json:"sdkDir,omitempty"`
+	BuildTargets []string  `json:"buildTargets"`
+	Logger       string    `json:"logger,omitempty"`
+	Entry        string    `json:"entry"`
 	// Versioning is how driverforge bumps the driver.xml <version> ("date" or
 	// "integer" — see internal/versioning), chosen during the init interview.
 	Versioning string `json:"versioning,omitempty"`
@@ -52,6 +59,20 @@ type Config struct {
 	// config.<name>.lua files alone, an entry here with no matching file is
 	// inert, and flags always override (flag > config > authored source).
 	Configurations map[string]Configuration `json:"configurations,omitempty"`
+}
+
+// Template records the source and inputs used to render a project.
+type Template struct {
+	Source    string         `json:"source"`
+	Name      string         `json:"name"`
+	Version   string         `json:"version"`
+	Variables map[string]any `json:"variables"`
+}
+
+// Initialised reports whether init has set up the project. A scaffold can
+// record its template before it is linked to Driverforge.
+func (c *Config) Initialised() bool {
+	return c != nil && (c.Template == nil || c.Org != "")
 }
 
 // Configuration is the defaults overlay for one named build configuration.
@@ -98,6 +119,57 @@ func Load(projectRoot string) (*Config, error) {
 		}
 	}
 	return &c, nil
+}
+
+// WithTemplate adds provenance to a scaffolded config, preserving its other fields.
+func WithTemplate(data []byte, template Template) ([]byte, error) {
+	if data == nil {
+		return Marshal(Config{Template: &template})
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		fields = make(map[string]json.RawMessage)
+	}
+	raw, err := json.Marshal(template)
+	if err != nil {
+		return nil, err
+	}
+	fields["template"] = raw
+	fields["schema"] = json.RawMessage(strconv.Itoa(Schema))
+	b, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// WithCompatibility updates the compatibility declarations in a config.
+func WithCompatibility(data []byte, compatibility Compatibility) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, fmt.Errorf("project config: reading compatibility: %w", err)
+	}
+	for _, field := range []struct {
+		key    string
+		values []string
+	}{{"supportedOs", compatibility.SupportedOS}, {"proxies", compatibility.Proxies}} {
+		if field.values == nil {
+			continue
+		}
+		raw, err := json.Marshal(field.values)
+		if err != nil {
+			return nil, fmt.Errorf("project config: recording %s: %w", field.key, err)
+		}
+		fields[field.key] = raw
+	}
+	b, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("project config: encoding compatibility: %w", err)
+	}
+	return append(b, '\n'), nil
 }
 
 // Marshal renders config bytes (pretty-printed, trailing newline). It stamps the

@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"text/template"
 	"time"
 	"unicode"
 )
@@ -26,22 +27,39 @@ const ManifestName = "template.json"
 
 // File is one file of a template, with its path relative to the template root.
 type File struct {
-	Path string
-	Data []byte
-	Mode fs.FileMode
+	Path      string
+	Data      []byte
+	Mode      fs.FileMode
+	WriteOnce bool
 }
 
-// Variable is an extra placeholder a template accepts, set with --set.
+// Variable is a question accepted by the template.
 type Variable struct {
-	Description string `json:"description"`
-	Default     string `json:"default"`
-	Required    bool   `json:"required"`
+	Description string    `json:"description"`
+	Type        string    `json:"type"`
+	Default     any       `json:"default"`
+	Required    bool      `json:"required"`
+	Choices     []string  `json:"choices"`
+	When        Condition `json:"when"`
+}
+
+// Condition requires each named answer to match. A string matches either a
+// string answer or a member of a multi-select answer.
+type Condition map[string]any
+
+// FileRule applies to a source path relative to the template directory.
+type FileRule struct {
+	WriteOnce bool      `json:"writeOnce"`
+	When      Condition `json:"when"`
 }
 
 // Manifest is a template's template.json.
 type Manifest struct {
+	SupportedOS []string            `json:"supportedOs"`
+	Proxies     []string            `json:"proxies"`
 	Description string              `json:"description"`
 	Variables   map[string]Variable `json:"variables"`
+	Files       map[string]FileRule `json:"files"`
 }
 
 // builtin variables are derived from the project name and cannot be redeclared
@@ -68,6 +86,9 @@ func ParseManifest(data []byte) (Manifest, error) {
 				return Manifest{}, fmt.Errorf("scaffold: %s redeclares the built-in variable %q", ManifestName, name)
 			}
 		}
+	}
+	if err := m.validate(); err != nil {
+		return Manifest{}, err
 	}
 	return m, nil
 }
@@ -103,37 +124,6 @@ func Names(name string, now time.Time) (map[string]string, error) {
 	}, nil
 }
 
-// Resolve merges the built-in variables, the template's defaults and the
-// user's --set values. It returns the names still without a value (required
-// variables nobody answered) so the caller can ask or fail naming them all.
-func Resolve(m Manifest, builtins, set map[string]string) (vars map[string]string, missing []string, err error) {
-	vars = map[string]string{}
-	for k, v := range builtins {
-		vars[k] = v
-	}
-	for k, v := range set {
-		if _, ok := m.Variables[k]; !ok {
-			return nil, nil, fmt.Errorf("scaffold: this template has no variable %q (it accepts: %s)", k, strings.Join(declared(m), ", "))
-		}
-		vars[k] = v
-	}
-	for _, k := range declared(m) {
-		if _, ok := vars[k]; ok {
-			continue
-		}
-		v := m.Variables[k]
-		switch {
-		case v.Default != "":
-			vars[k] = v.Default
-		case v.Required:
-			missing = append(missing, k)
-		default:
-			vars[k] = ""
-		}
-	}
-	return vars, missing, nil
-}
-
 // declared lists the template's variable names, sorted.
 func declared(m Manifest) []string {
 	names := make([]string, 0, len(m.Variables))
@@ -149,7 +139,7 @@ func (m Manifest) Declared() []string { return declared(m) }
 
 // Substitute replaces ${var} placeholders in s. An unknown variable is an error
 // rather than an empty string: a typo in a template should fail loudly.
-func Substitute(s string, vars map[string]string) (string, error) {
+func Substitute(s string, vars map[string]any) (string, error) {
 	var bad string
 	out := placeholderRe.ReplaceAllStringFunc(s, func(m string) string {
 		if m == "$${" {
@@ -160,7 +150,7 @@ func Substitute(s string, vars map[string]string) (string, error) {
 		if !ok && bad == "" {
 			bad = name
 		}
-		return v
+		return answerText(v)
 	})
 	if bad != "" {
 		return "", fmt.Errorf("unknown variable ${%s}", bad)
@@ -171,14 +161,16 @@ func Substitute(s string, vars map[string]string) (string, error) {
 // Render substitutes variables into every file's path and, for text files, its
 // contents. Binary files (any NUL byte) are copied untouched. The manifest is
 // dropped. Rendered paths must stay inside the project.
-func Render(files []File, vars map[string]string) ([]File, error) {
+func Render(files []File, rules map[string]FileRule, vars map[string]any) ([]File, error) {
 	out := make([]File, 0, len(files))
 	seen := map[string]string{}
 	for _, f := range files {
-		if f.Path == ManifestName {
+		rule := rules[f.Path]
+		if f.Path == ManifestName || !rule.When.matches(vars) {
 			continue
 		}
-		p, err := Substitute(f.Path, vars)
+		sourcePath, blocks := strings.CutSuffix(f.Path, ".tmpl")
+		p, err := Substitute(sourcePath, vars)
 		if err != nil {
 			return nil, fmt.Errorf("scaffold: file name %q: %w", f.Path, err)
 		}
@@ -190,6 +182,17 @@ func Render(files []File, vars map[string]string) ([]File, error) {
 		}
 		seen[p] = f.Path
 		data := f.Data
+		if blocks {
+			tmpl, err := template.New(f.Path).Option("missingkey=error").Parse(string(data))
+			if err != nil {
+				return nil, fmt.Errorf("scaffold: %s: %w", f.Path, err)
+			}
+			var rendered bytes.Buffer
+			if err := tmpl.Execute(&rendered, vars); err != nil {
+				return nil, fmt.Errorf("scaffold: %s: %w", f.Path, err)
+			}
+			data = rendered.Bytes()
+		}
 		if !bytes.Contains(data, []byte{0}) {
 			s, err := Substitute(string(data), vars)
 			if err != nil {
@@ -197,7 +200,7 @@ func Render(files []File, vars map[string]string) ([]File, error) {
 			}
 			data = []byte(s)
 		}
-		out = append(out, File{Path: p, Data: data, Mode: f.Mode})
+		out = append(out, File{Path: p, Data: data, Mode: f.Mode, WriteOnce: rule.WriteOnce})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
@@ -214,6 +217,9 @@ func safeRel(p string) bool {
 	}
 	for _, seg := range strings.Split(p, "/") {
 		if seg == ".." || seg == "." || seg == "" {
+			return false
+		}
+		if strings.EqualFold(seg, ".git") || strings.Contains(seg, ":") {
 			return false
 		}
 	}

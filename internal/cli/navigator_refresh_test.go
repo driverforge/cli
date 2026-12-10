@@ -71,7 +71,7 @@ func TestDeployRefreshesNavigatorsOnStructuralChange(t *testing.T) {
 
 	// First deploy: no baseline → refresh.
 	var out bytes.Buffer
-	if err := runDeployToDevice(context.Background(), &out, mustCurrentDevice(t), c4z, "test", false); err != nil {
+	if err := runDeployToDevice(context.Background(), &out, mustCurrentDevice(t), c4z, "test", deployPolicy{}); err != nil {
 		t.Fatalf("runDeploy: %v", err)
 	}
 	if fa.hits() != 1 {
@@ -83,7 +83,7 @@ func TestDeployRefreshesNavigatorsOnStructuralChange(t *testing.T) {
 
 	// Redeploy the same build: baseline matches → no refresh.
 	out.Reset()
-	if err := runDeployToDevice(context.Background(), &out, mustCurrentDevice(t), c4z, "test", false); err != nil {
+	if err := runDeployToDevice(context.Background(), &out, mustCurrentDevice(t), c4z, "test", deployPolicy{}); err != nil {
 		t.Fatalf("redeploy: %v", err)
 	}
 	if fa.hits() != 1 {
@@ -94,7 +94,7 @@ func TestDeployRefreshesNavigatorsOnStructuralChange(t *testing.T) {
 	}
 
 	// Same build with --refresh-navigators: forced.
-	if err := runDeployToDevice(context.Background(), &out, mustCurrentDevice(t), c4z, "test", true); err != nil {
+	if err := runDeployToDevice(context.Background(), &out, mustCurrentDevice(t), c4z, "test", deployPolicy{refresh: true}); err != nil {
 		t.Fatalf("forced redeploy: %v", err)
 	}
 	if fa.hits() != 2 {
@@ -103,7 +103,7 @@ func TestDeployRefreshesNavigatorsOnStructuralChange(t *testing.T) {
 
 	// A structural change flips the hash → refresh.
 	writeC4z(t, c4z, xmlV2, "print('v2')")
-	if err := runDeployToDevice(context.Background(), &out, mustCurrentDevice(t), c4z, "test", false); err != nil {
+	if err := runDeployToDevice(context.Background(), &out, mustCurrentDevice(t), c4z, "test", deployPolicy{}); err != nil {
 		t.Fatalf("changed redeploy: %v", err)
 	}
 	if fa.hits() != 3 {
@@ -123,7 +123,7 @@ func TestDeploySkipsRefreshWithoutCapability(t *testing.T) {
 	writeC4z(t, c4z, xmlV1, "print('v1')")
 
 	var out bytes.Buffer
-	if err := runDeployToDevice(context.Background(), &out, mustCurrentDevice(t), c4z, "test", false); err != nil {
+	if err := runDeployToDevice(context.Background(), &out, mustCurrentDevice(t), c4z, "test", deployPolicy{}); err != nil {
 		t.Fatalf("runDeploy: %v", err)
 	}
 	if fa.hits() != 0 {

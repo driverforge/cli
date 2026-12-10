@@ -68,7 +68,7 @@ func Execute() (code int) {
 		err = friendlyUsage(cmd, err)
 		// Structured output reports every failure as an error document, and
 		// reports a bug quietly (with its reference) rather than offering to.
-		if structured() {
+		if structured() || isExplicitUpgrade(cmd) {
 			return writeFailure(os.Stdout, os.Stderr, err)
 		}
 		// An unexpected error (a bug) is reportable: apologise and offer Sentry.
@@ -130,7 +130,7 @@ keeps text output.`,
 			// Structured output (a coding agent) can't answer the consent
 			// prompt; it keeps whatever the person chose (or the default).
 			cfg := metrics.Load()
-			if !structured() {
+			if !structured() && !isExplicitUpgrade(cmd) {
 				cfg = metrics.EnsureConsent()
 			}
 			metricsClient = metrics.New(cfg)
@@ -160,9 +160,9 @@ keeps text output.`,
 	// Match the `version` subcommand's CLI line (cobra's default template says
 	// just "driverforge version dev", dropping the commit and build date).
 	root.SetVersionTemplate(buildinfo.String() + "\n")
-	root.AddCommand(newBuildCmd(), newNewCmd(), newInitCmd(), newPublishCmd(), newDeployCmd(), newSyncCmd(), newRunCmd(), newVersionCmd())
+	root.AddCommand(newBuildCmd(), newNewCmd(), newTemplateCmd(), newInitCmd(), newPublishCmd(), newDeployCmd(), newSyncCmd(), newRunCmd(), newVersionCmd())
 	root.AddCommand(newLoginCmd(), newLogoutCmd(), newWhoamiCmd(), newOrgCmd(), newDeviceCmd())
-	root.AddCommand(newUpgradeCmd(), newDoctorCmd(), newSkillsCmd())
+	root.AddCommand(newUpgradeCmd(), newDoctorCmd(), newSkillsCmd(), newValidateCmd())
 	root.AddCommand(newLogsCmd(), newErrorsCmd(), newEventsCmd(), newGetCmd())
 	installUsageErrors(root) // make unknown command/flag/arg errors friendly
 	installStructuredHelp(root)
@@ -177,6 +177,10 @@ keeps text output.`,
 // with — so the notice would announce an update the user had just installed.
 // Kept separate from isAuthOrMetaCmd because that predicate also gates the
 // metrics consent prompt, and `upgrade` does real work worth measuring.
+func isExplicitUpgrade(cmd *cobra.Command) bool {
+	return cmd != nil && cmd.Name() == "upgrade" && cmd.Flags().Changed("apply")
+}
+
 func ownsTheUpdateStory(cmd *cobra.Command) bool { return cmd.Name() == "upgrade" }
 
 // isAuthOrMetaCmd identifies commands that skip the metrics-consent prompt.

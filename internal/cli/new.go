@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 
 	"github.com/driverforge/cli/internal/auth"
 	"github.com/driverforge/cli/internal/clierr"
+	"github.com/driverforge/cli/internal/driverforgeconfig"
 	"github.com/driverforge/cli/internal/scaffold"
 	"github.com/driverforge/cli/internal/telemetry"
 	"github.com/driverforge/cli/internal/ui"
@@ -20,11 +24,13 @@ import (
 // newOpts are `new`'s flags: where the template comes from, its variables, and
 // init's answers, which `new` passes straight to the init it runs.
 type newOpts struct {
-	init     initOpts
-	repo     string
-	template string
-	set      map[string]string
-	noInit   bool
+	compatibility compatibilityFlags
+	init          initOpts
+	repo          string
+	template      string
+	set           map[string]string
+	values        string
+	noInit        bool
 }
 
 type newOut struct {
@@ -60,7 +66,9 @@ func newNewCmd() *cobra.Command {
 			"driver project whose files may contain ${name}, ${slug}, ${id}, ${title} and\n" +
 			"${year} (the name as typed, my-driver, my_driver, My Driver and the current\n" +
 			"year), plus any variables its template.json declares, set with --set. Write\n" +
-			"$${ for a literal ${.",
+			"$${ for a literal ${.\n\n" +
+			"The generated .driverforge/config.json records the template and its resolved\n" +
+			"variables. Use template variables for values that are safe to commit.",
 		Example: "  driverforge new my-new-driver\n" +
 			"  driverforge new my-new-driver --create-project \"My New Driver\" --versioning date \\\n" +
 			"      --no-build-configs --no-logger\n" +
@@ -81,11 +89,10 @@ func newNewCmd() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&o.repo, "repo", scaffold.DefaultRepo, "repository holding the templates: owner/repo[@ref] on GitHub, or any git URL[#ref] (GitLab, Bitbucket, ssh, private…)")
-	f.StringVar(&o.template, "template", "", "template directory within the repository (default \""+scaffold.DefaultTemplate+"\", or the repository root if it is a single template)")
-	f.StringToStringVar(&o.set, "set", nil, "set a variable the template declares, e.g. --set vendor=Acme (repeatable)")
+	addTemplateFlags(cmd, &o)
 	f.BoolVar(&o.noInit, "no-init", false, "create the project without setting it up for Driverforge")
 	addInitAnswerFlags(f, &o.init)
+	addCompatibilityFlags(f, &o.compatibility)
 	return cmd
 }
 
@@ -171,31 +178,68 @@ func fetchTemplate(ctx context.Context, out io.Writer, src scaffold.Source, name
 	return tmpl, err
 }
 
-// templateVars resolves the template's variables: the built-ins, its defaults
-// and --set, then asks (in a terminal) for any required one still missing.
-// Without a terminal those fail together as input_required.
-func templateVars(tmpl scaffold.Template, builtins, set map[string]string) (map[string]string, error) {
-	vars, missing, err := scaffold.Resolve(tmpl.Manifest, builtins, set)
-	if err != nil {
-		return nil, clierr.WithCode(clierr.Wrap(err, "unknown template variable", "see the template's template.json for the variables it accepts"), codeUsage)
-	}
-	if ui.Interactive(flagNoTUI) {
-		for _, k := range missing {
-			title := k
-			if d := tmpl.Manifest.Variables[k].Description; d != "" {
-				title = d
-			}
-			if vars[k], err = ui.PromptText(title, ""); err != nil {
-				return nil, err
-			}
+func addTemplateFlags(cmd *cobra.Command, o *newOpts) {
+	f := cmd.Flags()
+	f.StringVar(&o.repo, "repo", scaffold.DefaultRepo, "template repository, with an optional ref")
+	f.StringVar(&o.template, "template", "", "template directory within the repository")
+	f.StringToStringVar(&o.set, "set", nil, "set a declared variable, e.g. --set vendor=Acme (repeatable)")
+	f.StringVar(&o.values, "values", "", "JSON file of template answers; --set takes precedence")
+}
+
+// templateVars resolves the template's answers and prompts only in interactive use.
+func templateVars(tmpl scaffold.Template, builtins map[string]string, o newOpts) (map[string]any, error) {
+	set := make(map[string]any)
+	if o.values != "" {
+		data, err := os.ReadFile(o.values)
+		if err != nil {
+			return nil, clierr.WithCode(clierr.Wrap(err, "couldn't read the template values file", "pass a readable JSON file to --values"), codeUsage)
+		}
+		if err := json.Unmarshal(data, &set); err != nil {
+			return nil, clierr.WithCode(clierr.Wrap(err, "invalid template values file", "pass a JSON object mapping template questions to answers"), codeUsage)
+		}
+		if set == nil {
+			return nil, clierr.WithCode(clierr.User("invalid template values file", "pass a JSON object mapping template questions to answers"), codeUsage)
 		}
 	}
-	if left := missingVars(vars, tmpl.Manifest); len(left) > 0 {
+	for k, v := range o.set {
+		set[k] = v
+	}
+
+	var ask func(string, scaffold.Variable) (any, error)
+	if !structured() && ui.Interactive(flagNoTUI) {
+		ask = promptTemplateAnswer
+	}
+	vars, missing, err := scaffold.Resolve(tmpl.Manifest, builtins, set, ask)
+	if err != nil {
+		return nil, clierr.WithCode(clierr.Wrap(err, "couldn't resolve template answers", "check the questions and choices in template.json"), codeUsage)
+	}
+	if len(missing) > 0 {
 		return nil, newCmdErr(codeInputRequired,
-			"this template needs values for: "+strings.Join(left, ", ")+".",
-			"Pass each as --set name=value.").with("missing", left).asUserError()
+			"this template needs values for: "+strings.Join(missing, ", ")+".",
+			"Pass each as --set name=value or use --values.").with("missing", missing).asUserError()
 	}
 	return vars, nil
+}
+
+func promptTemplateAnswer(name string, variable scaffold.Variable) (any, error) {
+	title := variable.Description
+	if title == "" {
+		title = name
+	}
+	choices := make([]ui.Choice, 0, len(variable.Choices))
+	for _, choice := range variable.Choices {
+		choices = append(choices, ui.Choice{Label: choice, Value: choice})
+	}
+	switch variable.Type {
+	case scaffold.Boolean:
+		return ui.Confirm(title, "", false)
+	case scaffold.Select:
+		return ui.PickOne(title, choices, "")
+	case scaffold.MultiSelect:
+		return ui.MultiSelect(title, choices)
+	default:
+		return ui.PromptText(title, "")
+	}
 }
 
 // runNew creates the project directory from the template and, unless --no-init,
@@ -217,13 +261,17 @@ func runNew(ctx context.Context, out io.Writer, arg string, o newOpts) (newOut, 
 	}
 	fmt.Fprintln(out, ui.Success("Template: "+desc+" ("+p.src.String()+")"))
 
-	vars, err := templateVars(tmpl, p.builtins, o.set)
+	vars, err := templateVars(tmpl, p.builtins, o)
 	if err != nil {
 		return newOut{}, err
 	}
-	files, err := scaffold.Render(tmpl.Files, vars)
+	files, err := scaffold.Render(tmpl.Files, tmpl.Manifest.Files, vars)
 	if err != nil {
 		return newOut{}, clierr.WithCode(clierr.Wrap(err, "the template couldn't be rendered", "this is a problem in the template — report it to its author"), codeFailed)
+	}
+	files, err = recordTemplate(files, p.src, tmpl, vars, o.compatibility)
+	if err != nil {
+		return newOut{}, err
 	}
 	if err := scaffold.Write(p.dest, files); err != nil {
 		return newOut{}, err
@@ -237,6 +285,60 @@ func runNew(ctx context.Context, out io.Writer, arg string, o newOpts) (newOut, 
 		return doc, nil
 	}
 	return finishNew(ctx, out, arg, p, doc)
+}
+
+func recordTemplate(files []scaffold.File, src scaffold.Source, tmpl scaffold.Template, vars map[string]any, flags compatibilityFlags) ([]scaffold.File, error) {
+	name := tmpl.Path
+	if name == "" {
+		name = "."
+	}
+	provenance := driverforgeconfig.Template{
+		Source: src.Repository(), Name: name, Version: tmpl.Version, Variables: vars,
+	}
+	configPath := filepath.ToSlash(driverforgeconfig.Path(""))
+	index := slices.IndexFunc(files, func(file scaffold.File) bool { return strings.EqualFold(file.Path, configPath) })
+	var original []byte
+	if index >= 0 {
+		original = files[index].Data
+	}
+	data, err := scaffoldConfig(files, original, provenance, tmpl.Manifest, flags)
+	if err != nil {
+		return nil, err
+	}
+	if index >= 0 {
+		files[index].Path, files[index].Data = configPath, data
+		return files, nil
+	}
+	return append(files, scaffold.File{Path: configPath, Data: data, Mode: 0o644}), nil
+}
+
+func scaffoldConfig(files []scaffold.File, original []byte, provenance driverforgeconfig.Template, manifest scaffold.Manifest, flags compatibilityFlags) ([]byte, error) {
+	base := driverforgeconfig.Compatibility{SupportedOS: manifest.SupportedOS, Proxies: manifest.Proxies}
+	if original != nil {
+		var existing driverforgeconfig.Compatibility
+		if err := json.Unmarshal(original, &existing); err != nil {
+			return nil, clierr.WithCode(clierr.Wrap(err, "the template's project config is invalid", "check .driverforge/config.json in the template"), codeInvalidConfig)
+		}
+		if existing.SupportedOS != nil {
+			base.SupportedOS = existing.SupportedOS
+		}
+		if existing.Proxies != nil {
+			base.Proxies = existing.Proxies
+		}
+	}
+	authored, err := renderedCompatibility(files)
+	if err != nil {
+		return nil, err
+	}
+	compat, err := gatherCompatibility(base, authored, flags, !structured() && ui.Interactive(flagNoTUI))
+	if err != nil {
+		return nil, err
+	}
+	data, err := driverforgeconfig.WithTemplate(original, provenance)
+	if err != nil {
+		return nil, err
+	}
+	return driverforgeconfig.WithCompatibility(data, compat)
 }
 
 // finishNew runs init in the new project and, once it has applied, shows the
@@ -268,17 +370,6 @@ func offerDevTools(out io.Writer, link string) {
 	if err := auth.OpenBrowser(link); err != nil {
 		fmt.Fprintln(out, ui.Skipped("Couldn't open a browser — use the link above"))
 	}
-}
-
-// missingVars lists required variables still without a value.
-func missingVars(vars map[string]string, m scaffold.Manifest) []string {
-	var left []string
-	for _, k := range m.Declared() {
-		if _, ok := vars[k]; !ok {
-			left = append(left, k)
-		}
-	}
-	return left
 }
 
 func templateLabel(t scaffold.Template) string {

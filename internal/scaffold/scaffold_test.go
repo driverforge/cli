@@ -32,7 +32,7 @@ func TestNames(t *testing.T) {
 }
 
 func TestSubstitute(t *testing.T) {
-	vars := map[string]string{"id": "pump"}
+	vars := map[string]any{"id": "pump"}
 	got, err := Substitute("a ${id} $${id} {{1,2}}", vars)
 	if err != nil || got != "a pump ${id} {{1,2}}" {
 		t.Fatalf("got %q, %v", got, err)
@@ -43,12 +43,12 @@ func TestSubstitute(t *testing.T) {
 }
 
 func TestRender(t *testing.T) {
-	vars := map[string]string{"id": "pump", "title": "Pump"}
+	vars := map[string]any{"id": "pump", "title": "Pump"}
 	files, err := Render([]File{
 		{Path: "template.json", Data: []byte("{}")},
 		{Path: "src/${id}.c4zproj", Data: []byte("<n>${title}</n>")},
 		{Path: "logo.bin", Data: []byte{0, '$', '{', 'x', '}'}},
-	}, vars)
+	}, nil, vars)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestRender(t *testing.T) {
 	if !bytes.Equal(files[0].Data, []byte{0, '$', '{', 'x', '}'}) {
 		t.Error("binary file was modified")
 	}
-	if _, err := Render([]File{{Path: "${id}", Data: nil}}, map[string]string{"id": "../x"}); err == nil {
+	if _, err := Render([]File{{Path: "${id}", Data: nil}}, nil, map[string]any{"id": "../x"}); err == nil {
 		t.Error("a variable must not let a path escape the project")
 	}
 }
@@ -68,11 +68,11 @@ func TestResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vars, missing, err := Resolve(m, map[string]string{"id": "x"}, nil)
+	vars, missing, err := Resolve(m, map[string]string{"id": "x"}, nil, nil)
 	if err != nil || vars["vendor"] != "Acme" || len(missing) != 1 || missing[0] != "model" {
 		t.Fatalf("vars=%v missing=%v err=%v", vars, missing, err)
 	}
-	if _, _, err := Resolve(m, nil, map[string]string{"typo": "1"}); err == nil {
+	if _, _, err := Resolve(m, nil, map[string]any{"typo": "1"}, nil); err == nil {
 		t.Error("an undeclared --set should fail")
 	}
 	if _, err := ParseManifest([]byte(`{"variables":{"name":{}}}`)); err == nil {
@@ -153,7 +153,7 @@ func TestFetchSelectWrite(t *testing.T) {
 	if _, err := repo.Select("missing"); err == nil || !strings.Contains(err.Error(), "no template") {
 		t.Errorf("missing template: %v", err)
 	}
-	files, err := Render(tmpl.Files, map[string]string{"title": "Pump"})
+	files, err := Render(tmpl.Files, tmpl.Manifest.Files, map[string]any{"title": "Pump"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestFetchNotFound(t *testing.T) {
 }
 
 func TestExtractRejectsEscape(t *testing.T) {
-	if _, err := extract(bytes.NewReader(archive(t, map[string]string{"r/../../evil": "x"}))); err == nil {
+	if _, _, err := extract(bytes.NewReader(archive(t, map[string]string{"r/../../evil": "x"}))); err == nil {
 		t.Error("an entry escaping the repository should be rejected")
 	}
 }
@@ -236,7 +236,94 @@ func TestCloneLocalRepo(t *testing.T) {
 		}
 	}
 	bad, _ := ParseSource("file://" + repo + "#nope")
-	if _, err := Fetch(context.Background(), bad); err == nil || !strings.Contains(err.Error(), "couldn't clone") {
+	if _, err := Fetch(context.Background(), bad); err == nil || !strings.Contains(err.Error(), "couldn't fetch") {
 		t.Errorf("missing ref: %v", err)
+	}
+}
+
+func TestTypedAnswersAndFileRules(t *testing.T) {
+	m, err := ParseManifest([]byte(`{
+		"variables": {
+			"enabled": {"type":"boolean","required":true},
+			"modules": {"type":"multiselect","choices":["crypto","lights"],"when":{"enabled":true}},
+			"mode": {"type":"select","choices":["basic","full"],"default":"full","when":{"modules":"crypto"}}
+		},
+		"files": {
+			"CHANGELOG.md": {"writeOnce":true},
+			"crypto.yml.tmpl": {"when":{"modules":"crypto"}}
+		}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []File{
+		{Path: "CHANGELOG.md", Data: []byte("seed")},
+		{Path: "crypto.yml.tmpl", Data: []byte("{{ if .enabled }}{{range .modules}}{{.}} {{end}}${mode}{{end}}")},
+		{Path: "ordinary.lua", Data: []byte("{{ untouched }}")},
+	}
+	vars, missing, err := Resolve(m, nil, map[string]any{"enabled": "yes", "modules": "crypto,lights"}, nil)
+	if err != nil || len(missing) != 0 {
+		t.Fatalf("resolve: %v, %v", missing, err)
+	}
+	out, err := Render(files, m.Files, vars)
+	if err != nil || len(out) != 3 {
+		t.Fatalf("render: %+v, %v", out, err)
+	}
+	if !out[0].WriteOnce || out[1].Path != "crypto.yml" ||
+		string(out[1].Data) != "crypto lights full" || string(out[2].Data) != "{{ untouched }}" {
+		t.Fatalf("render: %+v, %v", out, err)
+	}
+
+	var asked []string
+	vars, missing, err = Resolve(m, nil, nil, func(name string, _ Variable) (any, error) {
+		asked = append(asked, name)
+		return false, nil
+	})
+	if err != nil || len(missing) != 0 || len(asked) != 1 || asked[0] != "enabled" {
+		t.Fatalf("conditional prompts: %v, %v, %v", asked, missing, err)
+	}
+	out, err = Render(files, m.Files, vars)
+	if err != nil || len(out) != 2 || out[1].Path != "ordinary.lua" {
+		t.Fatalf("conditional render: %+v, %v", out, err)
+	}
+}
+
+func TestInvalidTypedAnswers(t *testing.T) {
+	for _, manifest := range []string{
+		`{"variables":{"x":{"type":"other"}}}`,
+		`{"variables":{"x":{"type":"select"}}}`,
+		`{"variables":{"x":{"type":"boolean","default":"maybe"}}}`,
+		`{"variables":{"x":{"when":{"missing":true}}}}`,
+		`{"variables":{"x":{"type":"boolean"}},"files":{"out":{"when":{"x":"yes"}}}}`,
+		`{"files":{"../out":{"writeOnce":true}}}`,
+	} {
+		if _, err := ParseManifest([]byte(manifest)); err == nil {
+			t.Errorf("accepted invalid manifest %s", manifest)
+		}
+	}
+	m, err := ParseManifest([]byte(`{"variables":{"x":{"when":{"y":"go"}},"y":{"when":{"x":"go"}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Resolve(m, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "cyclic") {
+		t.Errorf("cyclic questions: %v", err)
+	}
+	m, err = ParseManifest([]byte(`{"variables":{"parts":{"type":"multiselect","choices":["a","b"]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []any{"missing", "a,a", []any{"a", true}, "[invalid", true} {
+		if _, _, err := Resolve(m, nil, map[string]any{"parts": raw}, nil); err == nil {
+			t.Errorf("accepted invalid answer %#v", raw)
+		}
+	}
+}
+
+func TestTemplateBlocksReportErrors(t *testing.T) {
+	for _, body := range []string{"{{ if .enabled }}", "{{ .missing }}"} {
+		_, err := Render([]File{{Path: "out.tmpl", Data: []byte(body)}}, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), "out.tmpl") {
+			t.Errorf("render error for %q = %v", body, err)
+		}
 	}
 }

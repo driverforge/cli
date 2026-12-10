@@ -32,6 +32,7 @@ func newDeployCmd() *cobra.Command {
 		deviceFlag    string
 		selectFlag    bool
 		refreshFlag   bool
+		forceFlag     bool
 	)
 	cmd := &cobra.Command{
 		Use:   "deploy",
@@ -45,15 +46,16 @@ func newDeployCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return runDeploy(cmd.Context(), cmd.OutOrStdout(), res.C4zPath, res.ArtifactName, deviceFlag, selectFlag, refreshFlag)
+				return runDeploy(cmd.Context(), cmd.OutOrStdout(), res.C4zPath, res.ArtifactName, deviceFlag, selectFlag, deployPolicy{refresh: refreshFlag, force: forceFlag})
 			}
-			return runDeployFramed(cmd, configuration, deviceFlag, selectFlag, refreshFlag)
+			return runDeployFramed(cmd, configuration, deviceFlag, selectFlag, deployPolicy{refresh: refreshFlag, force: forceFlag})
 		},
 	}
 	cmd.Flags().StringVarP(&configuration, "configuration", "c", "", "build configuration to build and deploy")
 	cmd.Flags().StringVar(&deviceFlag, "device", "", "device to deploy to (name, hostname, or id)")
 	cmd.Flags().BoolVar(&selectFlag, "select", false, "re-select the target device before deploying")
 	cmd.Flags().BoolVar(&refreshFlag, "refresh-navigators", false, "refresh navigators even when driver.xml didn't change (they refresh automatically when it did)")
+	cmd.Flags().BoolVar(&forceFlag, "force", false, "deploy even when the controller does not meet the driver OS minimum")
 	return cmd
 }
 
@@ -71,12 +73,12 @@ func shouldRefreshNavigators(force bool, prevHash, newHash string) bool {
 // the plain (non-interactive) path. Shared by `driverforge deploy` and sync's
 // escalation to a full deploy; the interactive path runs under a run frame
 // instead (runDeployFramed).
-func runDeploy(ctx context.Context, out io.Writer, c4zPath, artifactName, pref string, forceSelect, forceRefresh bool) error {
+func runDeploy(ctx context.Context, out io.Writer, c4zPath, artifactName, pref string, forceSelect bool, policy deployPolicy) error {
 	dev, _, err := headedTarget(ctx, out, "Deploying "+artifactName+" to", pref, forceSelect, resolveDeployDevice)
 	if err != nil {
 		return err
 	}
-	return runDeployToDevice(ctx, out, dev, c4zPath, artifactName, forceRefresh)
+	return runDeployToDevice(ctx, out, dev, c4zPath, artifactName, policy)
 }
 
 // headedTarget resolves the device a plain deploy or sync ships to, printing
@@ -103,7 +105,7 @@ func headedTarget(ctx context.Context, out io.Writer, action, pref string, force
 
 // runDeployToDevice is runDeploy after device resolution: connect, stream the
 // deploy, record the baseline, and refresh navigators when warranted.
-func runDeployToDevice(ctx context.Context, out io.Writer, dev orgctx.Device, c4zPath, artifactName string, forceRefresh bool) error {
+func runDeployToDevice(ctx context.Context, out io.Writer, dev orgctx.Device, c4zPath, artifactName string, policy deployPolicy) error {
 	filename := artifactName + ".c4z"
 	hash, err := structuralHashOfC4z(c4zPath)
 	if err != nil {
@@ -136,6 +138,9 @@ func runDeployToDevice(ctx context.Context, out io.Writer, dev orgctx.Device, c4
 	}
 	if !h.Supports("deploy") {
 		return agentMissingCapabilityErr(dev, "deploy", h.AgentVersion)
+	}
+	if err := checkDeployMinimumOS(c4zPath, h.ControllerVersion, policy.force); err != nil {
+		return err
 	}
 
 	f, err := os.Open(c4zPath)
@@ -170,7 +175,7 @@ func runDeployToDevice(ctx context.Context, out io.Writer, dev orgctx.Device, c4
 	if deployConfirmed(state) {
 		recordBaselineAndRefresh(ctx, deployedDriver{
 			Client: cl, Health: h, Device: dev,
-			Filename: filename, Hash: hash, Force: forceRefresh,
+			Filename: filename, Hash: hash, Force: policy.refresh,
 			Report: func(format string, a ...any) { fmt.Fprintf(out, "  "+format+"\n", a...) },
 			Warn:   func(format string, a ...any) { fmt.Fprintf(out, "  ⚠ "+format+"\n", a...) },
 		})
@@ -203,7 +208,7 @@ const (
 // runDeployFramed is the interactive deploy: the version bump and (only when
 // the picker is needed) the device choice happen up front, then the whole
 // build + find + connect + deploy runs under a single in-place run frame.
-func runDeployFramed(cmd *cobra.Command, configuration, pref string, forceSelect, forceRefresh bool) error {
+func runDeployFramed(cmd *cobra.Command, configuration, pref string, forceSelect bool, policy deployPolicy) error {
 	ctx := cmd.Context()
 	out := textOut(cmd)
 	opts, err := deployBuildOptions(configuration)
@@ -214,7 +219,7 @@ func runDeployFramed(cmd *cobra.Command, configuration, pref string, forceSelect
 	if err != nil {
 		return err
 	}
-	shipped, err := deployFramedTo(ctx, out, opts, configuration, target, resolve, forceRefresh)
+	shipped, err := deployFramedTo(ctx, out, opts, configuration, target, resolve, policy)
 	if err != nil {
 		return err
 	}
@@ -247,7 +252,7 @@ type shipOut struct {
 // a full deploy (which reuses the device sync already resolved). When the
 // driver isn't in the director's project yet and the agent can bootstrap, the
 // frame ends amber and the first-install wizard runs after it.
-func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, configuration, target string, resolve deviceResolver, forceRefresh bool) (shipOut, error) {
+func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, configuration, target string, resolve deviceResolver, policy deployPolicy) (shipOut, error) {
 	// The wizard runs after the frame with the command's context — the frame's
 	// work context is cancelled on teardown, and the wizard waits on the user.
 	var bootstrap func(ctx context.Context) error
@@ -283,6 +288,9 @@ func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, config
 			return agentMissingCapabilityErr(dev, "deploy", h.AgentVersion)
 		}
 
+		if err := checkDeployMinimumOS(res.C4zPath, h.ControllerVersion, policy.force); err != nil {
+			return err
+		}
 		body, err := os.Open(res.C4zPath)
 		if err != nil {
 			return err
@@ -317,7 +325,7 @@ func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, config
 		if deployConfirmed(terminal.State) {
 			recordBaselineAndRefresh(ctx, deployedDriver{
 				Client: cl, Health: h, Device: dev,
-				Filename: filename, Hash: hash, Force: forceRefresh,
+				Filename: filename, Hash: hash, Force: policy.refresh,
 				Report: f.Logf, Warn: f.Warnf,
 			})
 		}

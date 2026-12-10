@@ -83,8 +83,9 @@ type Options struct {
 	// and deploys, or the user's --version value (driverpackager parity). Empty
 	// leaves <version> exactly as authored.
 	Version   string
-	Unpack    bool // also extract the .c4z to DistDir/<ArtifactName>/
-	Sourcemap bool // emit DistDir/<ArtifactName>.lua.map
+	MinimumOS string // optional Control4 OS minimum stamped into the packaged XML only
+	Unpack    bool   // also extract the .c4z to DistDir/<ArtifactName>/
+	Sourcemap bool   // emit DistDir/<ArtifactName>.lua.map
 	Verbose   bool
 
 	// ManifestPath overrides the manifest location ("" => SrcDir/manifest.c4zproj),
@@ -456,6 +457,12 @@ func (b *builder) transformDriverXML() error {
 	if err != nil {
 		return err
 	}
+	if b.o.MinimumOS != "" {
+		srcXML, err = b.stampMinimumOS(srcXML)
+		if err != nil {
+			return err
+		}
+	}
 	outXML, encInfo, err := driverxml.Transform(srcXML, driverxml.Edits{
 		NameSuffix: b.suffix, Modified: b.now, Encrypt: b.o.Encrypt,
 	})
@@ -465,6 +472,24 @@ func (b *builder) transformDriverXML() error {
 	b.outXML, b.encInfo = outXML, encInfo
 	b.emit(StepDriverXML, StepOK, "", nil)
 	return nil
+}
+
+func (b *builder) stampMinimumOS(src []byte) ([]byte, error) {
+	compat, err := driverxml.ReadCompatibility(src)
+	if err != nil {
+		return nil, err
+	}
+	if compat.MinimumOS == b.o.MinimumOS {
+		return src, nil
+	}
+	if compat.MinimumOS != "" {
+		b.warn(StepDriverXML, fmt.Sprintf("source minimum_os_version %s differs from supportedOs minimum %s; packaging %s",
+			compat.MinimumOS, b.o.MinimumOS, b.o.MinimumOS))
+		if b.o.WarningsAsErrors {
+			return nil, &WarningsAsErrorsError{Count: len(b.res.Warnings)}
+		}
+	}
+	return driverxml.WriteMinimumOS(src, b.o.MinimumOS)
 }
 
 func (b *builder) encryptScript() error {

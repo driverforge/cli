@@ -269,3 +269,28 @@ func matchingEnd(src []byte, fromOffset int) (endStart, endEnd int, ok bool) {
 	}
 	return 0, 0, false
 }
+
+// InlineCommentLines returns trailing line comments, keyed by 1-based line.
+// Comment-like tokens inside strings and standalone comments are excluded.
+func InlineCommentLines(src []byte) map[int]string {
+	masked := stripComments(src)
+	comments := make(map[int]string)
+	for i, line := range bytes.Split(src, []byte("\n")) {
+		code := masked[:len(line)]
+		masked = masked[len(line):]
+		if len(masked) > 0 {
+			masked = masked[1:]
+		}
+		if bytes.Equal(line, code) || len(bytes.TrimSpace(code)) == 0 {
+			continue
+		}
+		index := 0
+		for line[index] == code[index] {
+			index++
+		}
+		if bytes.HasPrefix(line[index:], []byte("--")) {
+			comments[i+1] = strings.TrimSpace(string(line[index+2:]))
+		}
+	}
+	return comments
+}

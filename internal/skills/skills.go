@@ -19,7 +19,7 @@ import (
 	"strings"
 )
 
-//go:embed all:anvil-driver-dev-cycle
+//go:embed all:anvil-driver-dev-cycle all:c4-controller
 var content embed.FS
 
 // Marker is the file Install writes into every skill it installs. It proves a
@@ -50,7 +50,7 @@ func List() ([]Skill, error) {
 	}
 	var out []Skill
 	for _, d := range dirs {
-		if !d.IsDir() {
+		if !d.IsDir() || Replacement(d.Name()) != d.Name() {
 			continue
 		}
 		s, err := read(d.Name())
@@ -66,6 +66,10 @@ func List() ([]Skill, error) {
 // Files returns a skill's files, path relative to the skill, with the version
 // placeholder replaced by cliVersion.
 func Files(name, cliVersion string) (map[string][]byte, error) {
+	return embeddedFiles(Replacement(name), cliVersion)
+}
+
+func embeddedFiles(name, cliVersion string) (map[string][]byte, error) {
 	if _, err := fs.Stat(content, path.Join(name, "SKILL.md")); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrUnknown, name)
 	}
@@ -107,17 +111,19 @@ type Result struct {
 type marker struct {
 	Skill      string `json:"skill"`
 	CLIVersion string `json:"cli_version"`
+	Hash       string `json:"hash,omitempty"`
 }
 
 // Install writes the named skill into root/name, replacing a copy a previous
 // install left there. A directory without the marker belongs to someone else
 // and is left alone unless force is set.
 func Install(root, name, cliVersion string, force bool) (Result, error) {
+	name = Replacement(name)
 	files, err := Files(name, cliVersion)
 	if err != nil {
 		return Result{}, err
 	}
-	m, err := json.MarshalIndent(marker{Skill: name, CLIVersion: cliVersion}, "", "  ")
+	m, err := json.MarshalIndent(marker{Skill: name, CLIVersion: cliVersion, Hash: filesHash(files)}, "", "  ")
 	if err != nil {
 		return Result{}, fmt.Errorf("skills: %w", err)
 	}
@@ -125,8 +131,8 @@ func Install(root, name, cliVersion string, force bool) (Result, error) {
 
 	dest := filepath.Join(root, name)
 	res := Result{Name: name, Path: dest, Files: len(files) - 1, Action: Installed}
-	if _, err := os.Stat(dest); err == nil {
-		if _, err := os.Stat(filepath.Join(dest, Marker)); err != nil && !force {
+	if _, err := os.Lstat(dest); err == nil {
+		if _, _, err := ownedMarker(root, name); err != nil && !force {
 			return res, fmt.Errorf("%w: %s", ErrNotOwned, dest)
 		}
 		if same(dest, files) {
@@ -165,16 +171,17 @@ func InstalledIn(root string) ([]string, error) {
 		if !d.IsDir() {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(root, d.Name(), Marker))
-		if err != nil {
-			continue
-		}
-		var m marker
-		if json.Unmarshal(b, &m) == nil && m.Skill == d.Name() {
+		if _, _, err := ownedMarker(root, d.Name()); err == nil {
 			names = append(names, d.Name())
 		}
 	}
 	return names, nil
+}
+
+// InstalledVersion returns the CLI version recorded for an owned skill.
+func InstalledVersion(root, name string) (string, error) {
+	m, _, err := ownedMarker(root, name)
+	return m.CLIVersion, err
 }
 
 // same reports whether dir holds exactly files.
@@ -189,7 +196,7 @@ func same(dir string, files map[string][]byte) bool {
 			return err
 		}
 		want, ok := files[filepath.ToSlash(rel)]
-		if !ok {
+		if !ok || !d.Type().IsRegular() {
 			return fs.ErrNotExist
 		}
 		got, err := os.ReadFile(p)

@@ -76,7 +76,10 @@ type skillInstallOut struct {
 	Files  int    `json:"files"`
 	// Linked is the Claude Code link to the skill, relative to the install
 	// root, when .claude exists there.
-	Linked string `json:"linked,omitempty"`
+	Linked      string `json:"linked,omitempty"`
+	Replaces    string `json:"replaces,omitempty"`
+	Backup      string `json:"backup,omitempty"`
+	RemovedLink string `json:"removed_link,omitempty"`
 }
 
 type skillsInstallOut struct {
@@ -151,13 +154,17 @@ func runSkillsInstall(cmd *cobra.Command, names []string, global bool, path stri
 			return err
 		}
 		entry := skillInstallOut{Name: res.Name, Path: res.Path, Action: string(res.Action), Files: res.Files}
+		if res.Name != name {
+			entry.Replaces = name
+			fmt.Fprintf(out, "– %s has been replaced by %s\n", name, res.Name)
+		}
 		if res.Action == skills.Unchanged {
 			fmt.Fprintf(out, "– %s is up to date in %s\n", res.Name, res.Path)
 		} else {
 			fmt.Fprintf(out, "✓ %s %s to %s\n", capitalise(string(res.Action)), res.Name, res.Path)
 		}
 		if path == "" {
-			if err := reportLink(out, &entry, root, name, force); err != nil {
+			if err := reportLink(out, &entry, root, res.Name, force); err != nil {
 				return err
 			}
 		}
@@ -231,18 +238,20 @@ func expandHome(p string) string {
 }
 
 type skillsUpdateOut struct {
-	CLIVersion string            `json:"cli_version"`
-	Skills     []skillInstallOut `json:"skills"`
+	CLIVersion   string            `json:"cli_version"`
+	Skills       []skillInstallOut `json:"skills"`
+	ChangedFiles []string          `json:"changed_files"`
 }
 
 func newSkillsUpdateCmd() *cobra.Command {
 	var (
-		global bool
-		path   string
+		global      bool
+		path        string
+		linkManaged bool
 	)
 	cmd := &cobra.Command{
 		Use:   "update [skill...]",
-		Short: "Update installed skills to the versions this CLI ships",
+		Short: "Alias for upgrading installed skills",
 		Long: `Update the skills driverforge installed (all of them by default) to the
 versions this CLI ships. With no flag it updates them in both standard
 locations: .agents/skills at the root of the current git repository, and
@@ -254,15 +263,24 @@ after upgrading driverforge.`,
   driverforge skills update --global
   driverforge skills update --path ./tools/skills`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSkillsUpdate(cmd, args, global, path)
+			return runSkillsUpdate(cmd, args, global, path, linkManaged)
 		},
 	}
 	cmd.Flags().BoolVar(&global, "global", false, "update only ~/.agents/skills")
 	cmd.Flags().StringVar(&path, "path", "", "update only this skills directory")
+	cmd.Flags().BoolVar(&linkManaged, "link-managed", false, "keep Claude Code links for a standard skills directory")
+	_ = cmd.Flags().MarkHidden("link-managed")
 	return cmd
 }
 
-func runSkillsUpdate(cmd *cobra.Command, names []string, global bool, path string) error {
+func standardSkillsPath(path string) bool {
+	return filepath.Base(path) == "skills" && filepath.Base(filepath.Dir(path)) == ".agents"
+}
+
+func runSkillsUpdate(cmd *cobra.Command, names []string, global bool, path string, linkManaged bool) error {
+	if linkManaged && !standardSkillsPath(path) {
+		return clierr.WithCode(clierr.User("--link-managed requires a standard .agents/skills path", "omit --link-managed for a custom location"), codeUsage)
+	}
 	roots, err := updateRoots(cmd.Context(), global, path)
 	if err != nil {
 		return err
@@ -274,35 +292,37 @@ func runSkillsUpdate(cmd *cobra.Command, names []string, global bool, path strin
 				fmt.Sprintf("driverforge doesn't ship a skill called %q", n),
 				"Run `driverforge skills list` for the skills it ships."), codeSkillNotFound)
 		}
-		want[n] = true
+		want[skills.Replacement(n)] = true
 	}
 
 	out := textOut(cmd)
-	doc := skillsUpdateOut{CLIVersion: buildinfo.Version, Skills: []skillInstallOut{}}
+	doc := skillsUpdateOut{CLIVersion: buildinfo.Version, Skills: []skillInstallOut{}, ChangedFiles: []string{}}
 	found := map[string]bool{}
 	for _, root := range roots {
 		installed, err := skills.InstalledIn(root)
 		if err != nil {
 			return err
 		}
+		selected := make([]string, 0, len(installed))
 		for _, name := range installed {
-			if len(want) > 0 && !want[name] {
-				continue
+			if len(want) == 0 || want[skills.Replacement(name)] {
+				selected = append(selected, name)
 			}
-			entry, ok, err := updateOne(out, root, name, path == "")
-			if err != nil {
-				return err
-			}
-			if ok {
-				found[name] = true
-				doc.Skills = append(doc.Skills, entry)
-			}
+		}
+		updated, err := upgradeSkillsIn(out, root, selected, path == "" || linkManaged)
+		if err != nil {
+			return err
+		}
+		doc.ChangedFiles = append(doc.ChangedFiles, updated.Files...)
+		for _, entry := range updated.Skills {
+			found[entry.Name] = true
+			doc.Skills = append(doc.Skills, entry)
 		}
 	}
 
 	var missing []string
 	for _, n := range names {
-		if !found[n] {
+		if !found[skills.Replacement(n)] {
 			missing = append(missing, n)
 		}
 	}
@@ -321,12 +341,16 @@ func runSkillsUpdate(cmd *cobra.Command, names []string, global bool, path strin
 // updateOne refreshes one installed skill in root and, when link is set, its
 // Claude Code link. ok is false for a skill this CLI no longer ships.
 func updateOne(out io.Writer, root, name string, link bool) (entry skillInstallOut, ok bool, err error) {
-	res, err := skills.Install(root, name, buildinfo.Version, false)
-	if errors.Is(err, skills.ErrUnknown) {
+	next := skills.Replacement(name)
+	res, err := skills.Install(root, next, buildinfo.Version, false)
+	switch {
+	case errors.Is(err, skills.ErrUnknown):
 		fmt.Fprintf(out, "⚠ %s in %s isn't shipped by this CLI any more; remove it by hand\n", name, root)
 		return entry, false, nil
-	}
-	if err != nil {
+	case errors.Is(err, skills.ErrNotOwned):
+		return entry, false, clierr.WithCode(clierr.Wrap(err,
+			"the skill path is occupied by an unmanaged installation", "move it aside before updating"), codeSkillConflict)
+	case err != nil:
 		return entry, false, err
 	}
 	entry = skillInstallOut{Name: res.Name, Path: res.Path, Action: string(res.Action), Files: res.Files}
@@ -335,16 +359,26 @@ func updateOne(out io.Writer, root, name string, link bool) (entry skillInstallO
 	} else {
 		fmt.Fprintf(out, "✓ Updated %s in %s\n", res.Name, res.Path)
 	}
-	if !link {
+	if link {
+		var ue *clierr.UserError
+		if err := reportLink(out, &entry, root, next, false); errors.As(err, &ue) && next == name {
+			fmt.Fprintf(out, "⚠ %s\n", ue.Message)
+		} else if err != nil {
+			return entry, false, err
+		}
+	}
+	if next == name {
 		return entry, true, nil
 	}
-	// A foreign occupant of the link path is a warning here: the copy itself
-	// updated, and update never forces.
-	var ue *clierr.UserError
-	if err := reportLink(out, &entry, root, name, false); errors.As(err, &ue) {
-		fmt.Fprintf(out, "⚠ %s\n", ue.Message)
-	} else if err != nil {
+	retired, err := skills.Retire(root, name, link)
+	if err != nil {
 		return entry, false, err
+	}
+	entry.Action, entry.Replaces = "replaced", name
+	entry.Backup, entry.RemovedLink = retired.Backup, retired.RemovedLink
+	fmt.Fprintf(out, "✓ Replaced %s with %s in %s\n", name, next, root)
+	if retired.Backup != "" {
+		fmt.Fprintf(out, "✓ Saved the edited %s in %s\n", name, retired.Backup)
 	}
 	return entry, true, nil
 }

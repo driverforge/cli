@@ -33,17 +33,38 @@ import (
 // the agent and the SDK). Non-interactive: it reports only — upgrades act on
 // a connected controller or the working tree, never from CI.
 func newUpgradeCmd() *cobra.Command {
-	return &cobra.Command{
+	var apply []string
+	var branch string
+	cmd := &cobra.Command{
 		Use:   "upgrade",
-		Short: "Show and apply available upgrades (CLI, agent, SDK)",
+		Short: "Show and apply available component upgrades",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("apply") {
+				if len(apply) == 0 {
+					return clierr.WithCode(clierr.User("no upgrade components selected", "pass component names to --apply"), codeUsage)
+				}
+				previous := flagNoTUI
+				flagNoTUI = true
+				defer func() { flagNoTUI = previous }()
+				result, err := applyUpgrades(cmd.Context(), newProgressWriter(cmd.ErrOrStderr()), apply, branch)
+				if err != nil {
+					return err
+				}
+				return writeUpgradeResult(cmd.OutOrStdout(), result)
+			}
+			if branch != "" {
+				return clierr.WithCode(clierr.User("--branch needs --apply", "specify the upgrade components to apply"), codeUsage)
+			}
 			if structured() {
 				return emit(cmd, upgradeReport(probeComponents(cmd.Context(), textOut(cmd))), noText)
 			}
 			return runUpgrade(cmd.Context(), cmd.OutOrStdout())
 		},
 	}
+	cmd.Flags().StringSliceVar(&apply, "apply", nil, "apply comma-separated components without prompting and return JSON")
+	cmd.Flags().StringVar(&branch, "branch", "", "create this git branch for project upgrades")
+	return cmd
 }
 
 // compState classifies a component's update status for display.
@@ -72,15 +93,18 @@ const sdkReleaseNotesURL = "https://github.com/driverforge/control4-sdk/releases
 // driverforge can actually upgrade (agent, SDK) — the CLI is advisory (a package manager
 // owns the binary), so it carries a cmd hint but no run.
 type compRow struct {
-	name     string
-	detail   string // parenthetical context, e.g. the agent's controller label
-	current  string
-	latest   string
-	note     string // status text, e.g. "up to date" / "no controller selected"
-	cmd      string // command hint shown alongside an available update
-	notesURL string // release-notes link for the picker (SDK only today)
-	state    compState
-	run      func(ctx context.Context) error
+	name      string
+	binary    string // set on a runnable CLI row
+	skillRoot string // set on a skills location row
+	detail    string // parenthetical context, e.g. the agent's controller label
+	current   string
+	latest    string
+	note      string // status text, e.g. "up to date" / "no controller selected"
+	cmd       string // command hint shown alongside an available update
+	notesURL  string // release-notes link for the picker (SDK only today)
+	state     compState
+	run       func(ctx context.Context) error
+	apply     func(ctx context.Context, opts upgradeApplyOptions) (upgradeChanges, error)
 }
 
 // probeComponents checks the CLI, the selected controller's agent and this
@@ -91,12 +115,13 @@ func probeComponents(ctx context.Context, out io.Writer) []compRow {
 	// renders in the slowest single probe's time, not their sum. Each writes
 	// only its own row (out is used only inside the deferred run funcs), so no
 	// synchronisation beyond the slice is needed.
-	rows := make([]compRow, 3)
 	builders := [](func() compRow){
 		func() compRow { return cliRow(ctx, out) },
 		func() compRow { return agentRow(ctx, out) },
 		func() compRow { return sdkRow(ctx, out) },
+		func() compRow { return templateRow(ctx, out) },
 	}
+	rows := make([]compRow, len(builders))
 	var wg sync.WaitGroup
 	for i := range builders {
 		wg.Add(1)
@@ -106,7 +131,7 @@ func probeComponents(ctx context.Context, out io.Writer) []compRow {
 		}(i)
 	}
 	wg.Wait()
-	return rows
+	return append(rows, skillsRows(ctx, out, rows[0].binary != "")...)
 }
 
 func runUpgrade(ctx context.Context, out io.Writer) error {
@@ -143,6 +168,7 @@ func runUpgrade(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	nextBinary := ""
 	cliChosen := false
 	for _, i := range chosen {
 		r := rows[i]
@@ -152,8 +178,17 @@ func runUpgrade(ctx context.Context, out io.Writer) error {
 			cliChosen = true
 			continue
 		}
+		if r.skillRoot != "" && nextBinary != "" {
+			if _, err := runUpgradedSkills(ctx, out, nextBinary, r.skillRoot); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := r.run(ctx); err != nil {
 			return err
+		}
+		if r.binary != "" {
+			nextBinary = r.binary
 		}
 	}
 	if cliChosen {
@@ -279,7 +314,11 @@ func cliRow(ctx context.Context, out io.Writer) compRow {
 	var selfUpgradable bool
 	r.cmd, selfUpgradable = upgradeAction(target, locateErr)
 	if selfUpgradable {
+		r.binary = target.Path
 		r.run = func(ctx context.Context) error { return runSelfUpdate(ctx, out, target) }
+		r.apply = func(ctx context.Context, _ upgradeApplyOptions) (upgradeChanges, error) {
+			return upgradeChanges{}, r.run(ctx)
+		}
 	}
 	return r
 }
@@ -357,6 +396,9 @@ func agentRow(ctx context.Context, out io.Writer) compRow {
 	r.state, r.note, r.cmd = stateUpdate, "update available", "driverforge upgrade"
 	target := dev
 	r.run = func(c context.Context) error { return runAgentUpgrade(c, out, target) }
+	r.apply = func(ctx context.Context, _ upgradeApplyOptions) (upgradeChanges, error) {
+		return upgradeChanges{}, r.run(ctx)
+	}
 	return r
 }
 
@@ -370,7 +412,7 @@ func sdkRow(ctx context.Context, out io.Writer) compRow {
 		return r
 	}
 	cfg, err := driverforgeconfig.Load(proj.Dir)
-	if err != nil || cfg == nil {
+	if err != nil || !cfg.Initialised() {
 		// A driver project that was never set up: init's job, not upgrade's.
 		r.state, r.note = stateNA, "not set up — run `driverforge init`"
 		return r
@@ -427,6 +469,10 @@ func sdkUpdateRow(ctx context.Context, out io.Writer, r compRow, proj project.Pr
 	r.state, r.note, r.cmd = stateUpdate, "update available", "driverforge upgrade"
 	p, c, target := proj, cfg, latest
 	r.run = func(ctx context.Context) error { return runSDKUpdate(ctx, out, p, c, target) }
+	r.apply = func(ctx context.Context, opts upgradeApplyOptions) (upgradeChanges, error) {
+		files, err := applySDKUpdate(ctx, out, p, c, target, opts.branch)
+		return upgradeChanges{Files: files}, err
+	}
 	return r
 }
 

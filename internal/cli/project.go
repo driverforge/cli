@@ -80,7 +80,7 @@ func requireInitialised(projectRoot string) (*driverforgeconfig.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg == nil {
+	if !cfg.Initialised() {
 		return nil, &clierr.UserError{
 			Code:    codeNotInitialised,
 			Title:   "Not set up for Driverforge",

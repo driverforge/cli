@@ -63,6 +63,18 @@ func (s Source) String() string {
 	return out
 }
 
+// Repository returns the repository address without the ref or URL credentials.
+func (s Source) Repository() string {
+	s.Ref = ""
+	if u, err := url.Parse(s.URL); err == nil && u.Scheme != "" {
+		u.User = nil
+		u.RawQuery = ""
+		u.ForceQuery = false
+		return u.String()
+	}
+	return s.String()
+}
+
 // scpLikeRe matches git's scp-style remote, git@host:path/to/repo.git.
 var scpLikeRe = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$`)
 
@@ -146,8 +158,9 @@ func baseURL() string {
 
 // Repo is a downloaded template repository.
 type Repo struct {
-	Source Source
-	files  []File // paths relative to the repository root
+	Source  Source
+	Version string
+	files   []File // paths relative to the repository root
 }
 
 // Fetch downloads the repository: a GitHub repository as an archive (public
@@ -155,11 +168,11 @@ type Repo struct {
 // credentials.
 func Fetch(ctx context.Context, src Source) (*Repo, error) {
 	if src.URL != "" {
-		files, err := clone(ctx, src)
+		files, version, err := clone(ctx, src)
 		if err != nil {
 			return nil, err
 		}
-		return &Repo{Source: src, files: files}, nil
+		return &Repo{Source: src, Version: version, files: files}, nil
 	}
 	ref := src.Ref
 	if ref == "" {
@@ -186,54 +199,66 @@ func Fetch(ctx context.Context, src Source) (*Repo, error) {
 	case resp.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("template download: %s returned %s", src, resp.Status)
 	}
-	files, err := extract(io.LimitReader(resp.Body, maxArchive+1))
+	files, version, err := extract(io.LimitReader(resp.Body, maxArchive+1))
 	if err != nil {
 		return nil, err
 	}
-	return &Repo{Source: src, files: files}, nil
+	if version == "" {
+		// Custom archive hosts may omit the Git commit header.
+		version = ref
+	}
+	return &Repo{Source: src, Version: version, files: files}, nil
 }
 
 // extract reads a GitHub archive: a gzipped tar whose entries all sit under one
 // top-level directory, which is stripped. Only regular files are kept; links,
 // devices and paths that escape the archive are ignored or rejected.
-func extract(r io.Reader) ([]File, error) {
+var commitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+func extract(r io.Reader) ([]File, string, error) {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return nil, fmt.Errorf("template download: not a gzip archive: %w", err)
+		return nil, "", fmt.Errorf("template download: not a gzip archive: %w", err)
 	}
 	tr := tar.NewReader(gz)
 	var (
-		files []File
-		total int64
+		files   []File
+		total   int64
+		version string
 	)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return files, nil
+			return files, version, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("template download: reading archive: %w", err)
+			return nil, "", fmt.Errorf("template download: reading archive: %w", err)
+		}
+		if h.Typeflag == tar.TypeXGlobalHeader {
+			if comment := h.PAXRecords["comment"]; commitHash.MatchString(comment) {
+				version = comment
+			}
 		}
 		if h.Typeflag != tar.TypeReg {
 			continue // directories carry nothing; symlinks are never followed
 		}
 		clean := path.Clean(h.Name)
 		if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
-			return nil, fmt.Errorf("template download: archive entry %q escapes the repository", h.Name)
+			return nil, "", fmt.Errorf("template download: archive entry %q escapes the repository", h.Name)
 		}
 		_, rel, ok := strings.Cut(clean, "/")
 		if !ok || !safeRel(rel) {
 			continue
 		}
 		if h.Size > maxFileSize {
-			return nil, clierr.User(fmt.Sprintf("template file %s is too large", rel), "templates are limited to small project files")
+			return nil, "", clierr.User(fmt.Sprintf("template file %s is too large", rel), "templates are limited to small project files")
 		}
 		if total += h.Size; total > maxTotalSize || len(files) >= maxFiles {
-			return nil, clierr.User("the template repository is too large", "point --repo at a smaller repository")
+			return nil, "", clierr.User("the template repository is too large", "point --repo at a smaller repository")
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, h.Size))
 		if err != nil {
-			return nil, fmt.Errorf("template download: reading %s: %w", rel, err)
+			return nil, "", fmt.Errorf("template download: reading %s: %w", rel, err)
 		}
 		mode := fs.FileMode(0o644)
 		if h.Mode&0o111 != 0 {
@@ -245,6 +270,7 @@ func extract(r io.Reader) ([]File, error) {
 
 // Template is one template picked out of a repository.
 type Template struct {
+	Version  string // repository revision used to render this template
 	Path     string // directory within the repository ("" for the root)
 	Manifest Manifest
 	Files    []File // relative to the template root, manifest included
@@ -261,11 +287,13 @@ func (r *Repo) Select(name string) (Template, error) {
 			dir = ""
 		}
 	}
+	if dir == "." {
+		dir = ""
+	}
 	if dir != "" && !safeRel(dir) {
 		return Template{}, clierr.User(fmt.Sprintf("%q isn't a template directory", name), "name a directory in the repository, such as driver")
 	}
-	var t Template
-	t.Path = dir
+	t := Template{Version: r.Version, Path: dir}
 	prefix := ""
 	if dir != "" {
 		prefix = dir + "/"

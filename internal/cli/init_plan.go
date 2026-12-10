@@ -37,16 +37,22 @@ func buildInitChanges(proj project.Project, dp driverPlan, org orgctx.Org, linke
 	if err != nil {
 		return nil, err
 	}
-	cfgBytes, err := driverforgeconfig.Marshal(driverforgeconfig.Config{
-		Org:          org.Slug,
-		Project:      driverforgeconfig.Project{Slug: linked.Slug, Name: linked.Name},
-		SDKVersion:   dp.version,
-		SDKDir:       dp.sdkDir,
-		BuildTargets: dp.targets,
-		Logger:       dp.logger,
-		Entry:        dp.entryRel,
-		Versioning:   dp.scheme,
-	})
+	cfg := driverforgeconfig.Config{
+		Compatibility: dp.compatibility,
+		Org:           org.Slug,
+		Project:       driverforgeconfig.Project{Slug: linked.Slug, Name: linked.Name},
+		SDKVersion:    dp.version,
+		SDKDir:        dp.sdkDir,
+		BuildTargets:  dp.targets,
+		Logger:        dp.logger,
+		Entry:         dp.entryRel,
+		Versioning:    dp.scheme,
+	}
+	if dp.config != nil {
+		cfg.Template = dp.config.Template
+		cfg.Configurations = dp.config.Configurations
+	}
+	cfgBytes, err := driverforgeconfig.Marshal(cfg)
 	if err != nil {
 		return nil, err
 	}

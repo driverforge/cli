@@ -50,7 +50,7 @@ func newSyncCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return runDeploy(cmd.Context(), cmd.OutOrStdout(), res.C4zPath, res.ArtifactName, deviceFlag, selectFlag, refreshFlag)
+				return runDeploy(cmd.Context(), cmd.OutOrStdout(), res.C4zPath, res.ArtifactName, deviceFlag, selectFlag, deployPolicy{refresh: refreshFlag})
 			}
 			if deployFlag {
 				return deployFn()
@@ -194,7 +194,7 @@ func syncFramed(ctx context.Context, out io.Writer, configuration, pref string, 
 		if err != nil {
 			return shipOut{}, err
 		}
-		return deployFramedTo(ctx, out, opts, configuration, target, resolve, forceRefresh)
+		return deployFramedTo(ctx, out, opts, configuration, target, resolve, deployPolicy{refresh: forceRefresh})
 	}
 
 	// The fast path reuses the remembered controller directly — no validation
@@ -238,7 +238,7 @@ func syncFramed(ctx context.Context, out io.Writer, configuration, pref string, 
 		if derr != nil {
 			return shipOut{}, derr
 		}
-		deployed, derr := deployFramedTo(ctx, out, dopts, configuration, dev.Name, resolvedDevice(dev), forceRefresh)
+		deployed, derr := deployFramedTo(ctx, out, dopts, configuration, dev.Name, resolvedDevice(dev), deployPolicy{refresh: forceRefresh})
 		// The writer collects warnings across both frames, so the deploy's
 		// already include the sync's.
 		deployed.Reason = optional(reason)

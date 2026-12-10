@@ -160,7 +160,7 @@ func lookupShorthand(cmd *cobra.Command, s string) *pflag.Flag {
 // TestSkillsDocumentEveryTelemetryFlag keeps commands.md complete: a flag added
 // to a reader must be documented for agents too.
 func TestSkillsDocumentEveryTelemetryFlag(t *testing.T) {
-	doc := skillFiles(t)["anvil-driver-dev-cycle/references/commands.md"]
+	doc := skillFiles(t)["c4-controller/references/commands.md"]
 	if doc == "" {
 		t.Fatal("commands.md is missing")
 	}
@@ -216,6 +216,10 @@ func TestSkillsNameOnlyRealCodesAndFields(t *testing.T) {
 			if strings.HasPrefix(m[1], "driverforge ") {
 				continue // flags, checked above
 			}
+			switch m[1] {
+			case "search_control4_docs", "get_control4_doc", "<minimum_os_version>":
+				continue // MCP documentation tools and a DriverWorks XML element
+			}
 			for _, seg := range regexp.MustCompile(`[^a-z_]+`).Split(m[1], -1) {
 				if snakeRE.MatchString(seg) && !known[seg] {
 					t.Errorf("%s names %q, which the CLI doesn't emit", file, seg)
@@ -252,7 +256,7 @@ func TestSkillsExitStatusesMatch(t *testing.T) {
 	}
 
 	row := regexp.MustCompile("(?m)^\\| `([a-z_]+)` \\| (\\d+) \\|")
-	rows := row.FindAllStringSubmatch(files["anvil-driver-dev-cycle/references/output-shapes.md"], -1)
+	rows := row.FindAllStringSubmatch(files["c4-controller/references/output-shapes.md"], -1)
 	if len(rows) < 10 {
 		t.Fatalf("found %d code rows in output-shapes.md; is the table's format changed?", len(rows))
 	}
@@ -273,10 +277,10 @@ func TestSkillsInstallStructured(t *testing.T) {
 	}
 	doc := decode(t, stdout)
 	got := doc["skills"].([]any)[0].(map[string]any)
-	if got["name"] != "anvil-driver-dev-cycle" || got["action"] != "installed" {
+	if got["name"] != "c4-controller" || got["action"] != "installed" {
 		t.Fatalf("skills[0] = %v", got)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "anvil-driver-dev-cycle", "SKILL.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "c4-controller", "SKILL.md")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -325,7 +329,7 @@ func TestSkillsInstallGlobal(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stdout)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "anvil-driver-dev-cycle", "SKILL.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "c4-controller", "SKILL.md")); err != nil {
 		t.Error(err)
 	}
 }
@@ -377,7 +381,7 @@ func skillsUpdateEnv(t *testing.T) (repo, home string) {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
 	for _, root := range []string{filepath.Join(repo, ".agents", "skills"), filepath.Join(home, ".agents", "skills")} {
-		if _, err := skills.Install(root, "anvil-driver-dev-cycle", "0.0.1", false); err != nil {
+		if _, err := skills.Install(root, "c4-controller", "0.0.1", false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -403,8 +407,8 @@ func TestSkillsUpdateBothLocations(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
-	repoSkill, _ := filepath.EvalSymlinks(filepath.Join(repo, ".agents", "skills", "anvil-driver-dev-cycle"))
-	homeSkill, _ := filepath.EvalSymlinks(filepath.Join(home, ".agents", "skills", "anvil-driver-dev-cycle"))
+	repoSkill, _ := filepath.EvalSymlinks(filepath.Join(repo, ".agents", "skills", "c4-controller"))
+	homeSkill, _ := filepath.EvalSymlinks(filepath.Join(home, ".agents", "skills", "c4-controller"))
 	got := updatedPaths(t, stdout)
 	if got[repoSkill] != "updated" || got[homeSkill] != "updated" || len(got) != 2 {
 		t.Fatalf("first update = %v", got)
@@ -429,7 +433,7 @@ func TestSkillsUpdateGlobalOnly(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stdout)
 	}
 	got := updatedPaths(t, stdout)
-	homeSkill, _ := filepath.EvalSymlinks(filepath.Join(home, ".agents", "skills", "anvil-driver-dev-cycle"))
+	homeSkill, _ := filepath.EvalSymlinks(filepath.Join(home, ".agents", "skills", "c4-controller"))
 	if len(got) != 1 || got[homeSkill] != "updated" {
 		t.Errorf("--global = %v", got)
 	}

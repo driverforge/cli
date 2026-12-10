@@ -66,6 +66,7 @@ const (
 
 	// Building and shipping a driver.
 	codeBuildFailed        = "build_failed"
+	codeValidationFailed   = "validation_failed"
 	codeBuildWarning       = "build_warning" // a warning, not a failure
 	codeVersioning         = "versioning_not_configured"
 	codeAgentUnreachable   = "agent_unreachable"

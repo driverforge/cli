@@ -85,7 +85,7 @@ func runDoctor(ctx context.Context, out io.Writer, yes bool) (doctorOut, error) 
 	if err != nil {
 		return doc, err
 	}
-	if cfg == nil {
+	if !cfg.Initialised() {
 		// Nothing to diagnose: this is init's job, not a repair.
 		return doc, clierr.WithCode(clierr.UserT("Not set up for Driverforge",
 			fmt.Sprintf("%s has no .driverforge/config.json", proj.Dir),

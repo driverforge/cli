@@ -25,6 +25,7 @@ import (
 // question the wizard would ask; a question without its flag is asked in a
 // terminal and, without one, reported as missing before anything happens.
 type initOpts struct {
+	compatibility compatibilityFlags
 	c4zproj       string // manifest to use when a project has multiple driver definitions
 	sdkDir        string
 	sdkDirSet     bool

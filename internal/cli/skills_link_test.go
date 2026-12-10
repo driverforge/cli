@@ -8,14 +8,14 @@ import (
 
 func claudeLinkTarget(t *testing.T, root string) string {
 	t.Helper()
-	got, err := os.Readlink(filepath.Join(root, ".claude", "skills", "anvil-driver-dev-cycle"))
+	got, err := os.Readlink(filepath.Join(root, ".claude", "skills", "c4-controller"))
 	if err != nil {
 		return ""
 	}
 	return got
 }
 
-const wantClaudeLink = "../../.agents/skills/anvil-driver-dev-cycle"
+const wantClaudeLink = "../../.agents/skills/c4-controller"
 
 // With .claude at the repo root, install links the skill into it and reports
 // the link; a reinstall leaves it alone.
@@ -29,7 +29,7 @@ func TestSkillsInstallLinksIntoClaude(t *testing.T) {
 		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
 	got := decode(t, stdout)["skills"].([]any)[0].(map[string]any)
-	if got["linked"] != ".claude/skills/anvil-driver-dev-cycle" {
+	if got["linked"] != ".claude/skills/c4-controller" {
 		t.Errorf("linked = %v", got["linked"])
 	}
 	if l := claudeLinkTarget(t, repo); l != wantClaudeLink {
@@ -59,7 +59,7 @@ func TestSkillsInstallWithoutDotClaude(t *testing.T) {
 // A foreign directory at the link path is refused without --force.
 func TestSkillsInstallRefusesForeignClaudeSkill(t *testing.T) {
 	repo, _ := skillsUpdateEnv(t)
-	foreign := filepath.Join(repo, ".claude", "skills", "anvil-driver-dev-cycle")
+	foreign := filepath.Join(repo, ".claude", "skills", "c4-controller")
 	if err := os.MkdirAll(foreign, 0o755); err != nil {
 		t.Fatal(err)
 	}

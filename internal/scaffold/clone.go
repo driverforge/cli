@@ -17,35 +17,57 @@ import (
 // its files. The user's own credentials (ssh agent, credential helper) apply,
 // so private repositories work; git never prompts, since a prompt would fight
 // the progress display.
-func clone(ctx context.Context, src Source) ([]File, error) {
+func clone(ctx context.Context, src Source) ([]File, string, error) {
 	if _, err := exec.LookPath("git"); err != nil {
-		return nil, clierr.User("git isn't installed", "cloning "+src.URL+" needs git; install it, or use a github.com repository")
+		return nil, "", clierr.User("git isn't installed", "cloning "+src.URL+" needs git; install it, or use a github.com repository")
 	}
 	tmp, err := os.MkdirTemp("", "driverforge-template-*")
 	if err != nil {
-		return nil, fmt.Errorf("template clone: %w", err)
+		return nil, "", fmt.Errorf("template clone: %w", err)
 	}
 	defer os.RemoveAll(tmp)
 
-	args := []string{"clone", "--quiet", "--depth", "1", "--no-tags"}
-	if src.Ref != "" {
-		args = append(args, "--branch", src.Ref)
-	}
 	dir := filepath.Join(tmp, "repo")
-	args = append(args, "--", src.URL, dir)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(),
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_ALLOW_PROTOCOL=https:http:ssh:git:file", // no ext:: or other helper transports
-	)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+	git := func(args ...string) error {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env = append(os.Environ(),
+			"GIT_TERMINAL_PROMPT=0",
+			"GIT_ALLOW_PROTOCOL=https:http:ssh:git:file",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return clierr.User(fmt.Sprintf("couldn't fetch %s", src.Repository()),
+				"check the URL, revision, and that git can access it without a prompt. git said: "+gitMessage(string(out)))
 		}
-		return nil, clierr.User(fmt.Sprintf("couldn't clone %s", src),
-			"check the URL, the branch or tag, and that git can access it without a prompt (ssh key or credential helper). git said: "+gitMessage(string(out)))
+		return nil
 	}
-	return readTree(dir)
+	if commitHash.MatchString(src.Ref) {
+		if err := git("init", "--quiet", dir); err != nil {
+			return nil, "", err
+		}
+		if err := git("-C", dir, "fetch", "--quiet", "--depth", "1", "--no-tags", "--", src.URL, src.Ref); err != nil {
+			return nil, "", err
+		}
+		if err := git("-C", dir, "checkout", "--quiet", "--detach", "FETCH_HEAD"); err != nil {
+			return nil, "", err
+		}
+	} else {
+		args := []string{"clone", "--quiet", "--depth", "1", "--no-tags"}
+		if src.Ref != "" {
+			args = append(args, "--branch", src.Ref)
+		}
+		if err := git(append(args, "--", src.URL, dir)...); err != nil {
+			return nil, "", err
+		}
+	}
+	revision, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return nil, "", fmt.Errorf("template clone: resolving revision: %w", err)
+	}
+	files, err := readTree(dir)
+	return files, strings.TrimSpace(string(revision)), err
 }
 
 // gitMessage condenses git's output to its fatal/error lines, dropping the

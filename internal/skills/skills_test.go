@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-const devCycle = "anvil-driver-dev-cycle"
+const devCycle = "c4-controller"
 
 func TestListReadsFrontmatter(t *testing.T) {
 	list, err := List()

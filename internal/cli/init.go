@@ -29,14 +29,16 @@ const dashboardURL = "https://go.driverforge.com/app"
 // logger/entry wiring. These are gathered together, reviewed together and written
 // together, so they travel as one value rather than as a parameter list.
 type driverPlan struct {
-	bundle       []byte
-	version      string
-	buildTargets bool
-	targets      []string
-	logger       string
-	sdkDir       string
-	entryRel     string
-	scheme       string
+	compatibility driverforgeconfig.Compatibility
+	bundle        []byte
+	version       string
+	buildTargets  bool
+	targets       []string
+	logger        string
+	sdkDir        string
+	entryRel      string
+	scheme        string
+	config        *driverforgeconfig.Config
 }
 
 // initPreflight rejects, before any prompting, the conditions that make
@@ -47,21 +49,19 @@ type driverPlan struct {
 // A logged-out user is a hard stop here rather than mid-flow; a missing org, by
 // contrast, is resolvable in-flow (see resolveOrg) and is deliberately not checked.
 //
-// cfg is non-nil when the project is already initialised: init has reported
-// the setup and stops without error.
+// When cfg reports an initialised project, preflight reports the existing setup.
 func initPreflight(ctx context.Context, out io.Writer, projectDir string, o initOpts) (proj project.Project, cfg *driverforgeconfig.Config, err error) {
 	proj, err = requireProjectForInit(projectDir, o.c4zproj)
 	if err != nil {
 		return project.Project{}, nil, err
 	}
 
-	// Already initialised? The committed .driverforge/config.json is the authoritative
-	// marker — report the setup rather than dragging the user through it again.
+	// Report an existing setup before gathering any answers.
 	cfg, err = driverforgeconfig.Load(proj.Dir)
 	if err != nil {
 		return project.Project{}, nil, err
 	}
-	if cfg != nil {
+	if cfg.Initialised() {
 		return proj, cfg, handleAlreadyInit(out, proj, cfg, o.versioning)
 	}
 
@@ -73,7 +73,7 @@ func initPreflight(ctx context.Context, out io.Writer, projectDir string, o init
 			return project.Project{}, nil, err
 		}
 	}
-	return proj, nil, nil
+	return proj, cfg, nil
 }
 
 // gatherOrgAndProject resolves which Driverforge project the driver links to,
@@ -300,6 +300,7 @@ func newInitCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&o.c4zproj, "c4zproj", "", "path to the .c4zproj manifest (required when the project has multiple manifests)")
 	addInitAnswerFlags(f, &o)
+	addCompatibilityFlags(f, &o.compatibility)
 	f.StringVar(&o.branch, "branch", "", "create this git branch and commit the changes to it")
 	f.BoolVar(&o.noBranch, "no-branch", false, "write the changes to the current branch, uncommitted")
 	f.StringVar(&o.commitMsg, "commit-message", "", "the commit message on --branch (default \""+defaultInitCommitMessage+"\"; empty leaves the changes uncommitted)")
@@ -321,10 +322,14 @@ func runInit(ctx context.Context, out io.Writer, projectDir string, o initOpts) 
 	if err != nil {
 		return doc, err
 	}
-	if cfg != nil {
+	if cfg.Initialised() {
 		return alreadySetUpOut(doc, cfg), nil
 	}
 
+	compat, err := initCompatibility(proj.SrcDir, cfg, o.compatibility, o.fresh)
+	if err != nil {
+		return doc, err
+	}
 	cl := driverforgeapi.New()
 
 	// --- Gather: collect every decision without changing anything ---
@@ -332,6 +337,8 @@ func runInit(ctx context.Context, out io.Writer, projectDir string, o initOpts) 
 	if err != nil {
 		return doc, err
 	}
+	g.dp.config = cfg
+	g.dp.compatibility = compat
 	doc.Org = initOrgOut{Slug: g.org.Slug, Name: g.org.Name}
 	doc.setProject(g.pp, nil)
 	doc.SDKVersion, doc.Versioning, doc.Logger = g.dp.version, g.dp.scheme, g.dp.logger

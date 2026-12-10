@@ -286,7 +286,7 @@ func runLocally(cmd *cobra.Command, o runOptions) error {
 	go func() { bridgeDone <- bridge.Run(ctx) }()
 
 	// 4. Swap the stub in on the controller.
-	if err := runDeployToDevice(ctx, out, env.dev, stubPath, artifact, false); err != nil {
+	if err := runDeployToDevice(ctx, out, env.dev, stubPath, artifact, deployPolicy{}); err != nil {
 		return err
 	}
 
@@ -330,7 +330,7 @@ func deployOnExit(cmd *cobra.Command, out io.Writer, o runOptions, env runEnv, r
 	ui.Fprintln(out, "\n"+ui.Muted("Stopped. Deploying "+env.cfg.Project.Name+" to replace the stub…"))
 	res, err := buildForDeploy(cmd, o.configuration)
 	if err == nil {
-		err = runDeployToDevice(ctx, out, env.dev, res.C4zPath, res.ArtifactName, false)
+		err = runDeployToDevice(ctx, out, env.dev, res.C4zPath, res.ArtifactName, deployPolicy{})
 	}
 	if err != nil {
 		ui.Fprintln(out, ui.Warning("the stub is still installed on "+env.dev.Name+"; run `driverforge deploy` to restore your driver"))

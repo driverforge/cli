@@ -78,6 +78,10 @@ func newBuildCmd() *cobra.Command {
 				noSuffixEffective = noSuffix
 			}
 
+			minimumOS, err := projectMinimumOS(projCfg)
+			if err != nil {
+				return err
+			}
 			distDir := proj.DistDir
 			if outputDir != "" {
 				distDir = outputDir
@@ -87,6 +91,7 @@ func newBuildCmd() *cobra.Command {
 				SrcDir:           proj.SrcDir,
 				DistDir:          distDir,
 				Version:          nextVersion,
+				MinimumOS:        minimumOS,
 				ManifestPath:     proj.ManifestPath,
 				AllowExecute:     allowExecute,
 				Unpack:           unpack,
@@ -277,8 +282,13 @@ func shipBuildOptions(configuration string) (c4z.Options, error) {
 	if err != nil {
 		return c4z.Options{}, err
 	}
+	minimumOS, err := projectMinimumOS(cfg)
+	if err != nil {
+		return c4z.Options{}, err
+	}
 	encrypt, noSuffix := configurationDefaults(cfg, configuration)
 	return c4z.Options{
+		MinimumOS:     minimumOS,
 		Configuration: configuration,
 		SrcDir:        proj.SrcDir,
 		DistDir:       proj.DistDir,
@@ -317,8 +327,13 @@ func deployBuildOptions(configuration string) (c4z.Options, error) {
 	if err != nil {
 		return c4z.Options{}, err
 	}
+	minimumOS, err := projectMinimumOS(cfg)
+	if err != nil {
+		return c4z.Options{}, err
+	}
 	encrypt, noSuffix := configurationDefaults(cfg, configuration)
 	return c4z.Options{
+		MinimumOS:     minimumOS,
 		Configuration: configuration,
 		SrcDir:        proj.SrcDir,
 		DistDir:       proj.DistDir,

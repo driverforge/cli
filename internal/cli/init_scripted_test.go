@@ -14,6 +14,7 @@ import (
 
 	"github.com/driverforge/cli/internal/auth"
 	"github.com/driverforge/cli/internal/driverforgeapi"
+	"github.com/driverforge/cli/internal/driverforgeconfig"
 	"github.com/driverforge/cli/internal/releaseverify"
 )
 
@@ -219,8 +220,21 @@ func TestInitYesCreatesTheProject(t *testing.T) {
 	g := initEnv(t)
 	dir := plainDriver(t)
 
+	metadata, err := driverforgeconfig.WithTemplate(nil, driverforgeconfig.Template{
+		Source: "o/r", Name: "driver", Version: "v1", Variables: map[string]any{"vendor": "Acme"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(driverforgeconfig.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(driverforgeconfig.Path(dir), metadata, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	stdout, _, code := run(t, dir, "init", "--org", "acme", "--create-project", "New Pump", "--platform", "Control4",
-		"--description", "pumps", "--versioning", "integer", "--build-configs", "--no-logger", "--yes")
+		"--description", "pumps", "--supported-os", "4.3.2,3.4.2", "--proxies", "none", "--versioning", "integer", "--build-configs", "--no-logger", "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d\n%s", code, stdout)
 	}
@@ -242,6 +256,13 @@ func TestInitYesCreatesTheProject(t *testing.T) {
 	cfg, _ := os.ReadFile(filepath.Join(dir, ".driverforge", "config.json"))
 	if !strings.Contains(string(cfg), `"new-pump"`) {
 		t.Errorf("config.json doesn't name the project:\n%s", cfg)
+	}
+	got, err := driverforgeconfig.Load(dir)
+	if err != nil || !got.Initialised() || got.Template == nil || got.Template.Variables["vendor"] != "Acme" {
+		t.Errorf("init did not preserve template provenance: %+v, %v", got, err)
+	}
+	if got != nil && (len(got.SupportedOS) != 2 || got.Proxies == nil || len(got.Proxies) != 0) {
+		t.Errorf("init compatibility = %+v", got.Compatibility)
 	}
 }
 
