@@ -121,3 +121,29 @@ local x = Plain
 		}
 	}
 }
+
+func TestAnalyzeProxySends(t *testing.T) {
+	src := `C4:SendToProxy(5001, "LOCK_STATUS_CHANGED", { LOCK_STATUS = "locked", ["MANUAL"] = true })
+C4:SendToProxy(5001, "ONLINE_CHANGED", params)
+C4:SendToProxy(5001, "OFF")
+C4:SendToProxy(5001, name, {})
+C4:SendToProxy(5001, "X", { [key] = 1 }) -- driverforge:ignore-proxy
+`
+	file, err := Analyze([]byte(src), "driver.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file.ProxySends) != 4 {
+		t.Fatalf("sends = %+v", file.ProxySends)
+	}
+	first := file.ProxySends[0]
+	if first.Name != "LOCK_STATUS_CHANGED" || first.Line != 1 || !first.ParamsKnown || !slices.Equal(first.Params, []string{"LOCK_STATUS", "MANUAL"}) {
+		t.Errorf("first = %+v", first)
+	}
+	if file.ProxySends[1].ParamsKnown || !file.ProxySends[2].ParamsKnown || len(file.ProxySends[2].Params) != 0 {
+		t.Errorf("params known = %+v", file.ProxySends[1:3])
+	}
+	if last := file.ProxySends[3]; !last.Ignored || last.ParamsKnown {
+		t.Errorf("last = %+v", last)
+	}
+}

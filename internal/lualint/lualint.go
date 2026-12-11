@@ -37,6 +37,21 @@ type File struct {
 	// Mentions holds every string literal, field name and global the file
 	// defines, so a driver.xml name can be matched to code that handles it.
 	Mentions map[string]bool
+	// ProxySends are C4:SendToProxy calls that name their notification with a
+	// string literal.
+	ProxySends []ProxySend
+}
+
+// ProxySend is a C4:SendToProxy call with a literal notification name.
+type ProxySend struct {
+	Name    string
+	Line    int
+	Ignored bool
+	// Params are the literal keys of a table constructor passed as the
+	// parameters. ParamsKnown is false when the parameters aren't a table
+	// constructor, or it has a computed or positional entry.
+	Params      []string
+	ParamsKnown bool
 }
 
 const (
@@ -45,6 +60,8 @@ const (
 	IgnoreGlobals = "driverforge:ignore-globals"
 	// IgnoreXML on a line skips the driver.xml check there.
 	IgnoreXML = "driverforge:ignore-xml"
+	// IgnoreProxy on a line skips the proxy rule checks there.
+	IgnoreProxy = "driverforge:ignore-proxy"
 )
 
 var propertyCalls = map[string]bool{"UpdateProperty": true, "UpdatePropertyList": true, "SetPropertyAttribs": true}
@@ -273,6 +290,17 @@ func (w *walker) call(node *ast.FuncCallExpr) {
 			w.file.PropertyRefs = append(w.file.PropertyRefs, w.ref(name.Value, node.Line(), IgnoreXML))
 		}
 	}
+	if node.Method == "SendToProxy" && w.isGlobal(node.Receiver, "C4") && len(node.Args) > 1 {
+		if name, ok := node.Args[1].(*ast.StringExpr); ok {
+			send := ProxySend{Name: name.Value, Line: node.Line(), Ignored: w.ref(name.Value, node.Line(), IgnoreProxy).Ignored}
+			if len(node.Args) > 2 {
+				send.Params, send.ParamsKnown = tableKeys(node.Args[2])
+			} else {
+				send.ParamsKnown = true
+			}
+			w.file.ProxySends = append(w.file.ProxySends, send)
+		}
+	}
 	// rawset(_G, "name", value) defines a global.
 	if w.isGlobal(node.Func, "rawset") && len(node.Args) > 1 && w.isGlobal(node.Args[0], "_G") {
 		if name, ok := node.Args[1].(*ast.StringExpr); ok {
@@ -300,4 +328,22 @@ func (w *walker) ref(name string, line int, directive string) Ref {
 		}
 	}
 	return Ref{Name: name, Line: line, Ignored: ignored}
+}
+
+// tableKeys returns the string keys of a table constructor, and whether they
+// are all of its entries.
+func tableKeys(expr ast.Expr) ([]string, bool) {
+	table, ok := expr.(*ast.TableExpr)
+	if !ok {
+		return nil, false
+	}
+	keys := []string{}
+	for _, field := range table.Fields {
+		key, ok := field.Key.(*ast.StringExpr)
+		if !ok {
+			return keys, false
+		}
+		keys = append(keys, key.Value)
+	}
+	return keys, true
 }

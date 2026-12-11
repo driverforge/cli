@@ -11,6 +11,7 @@ import (
 	"github.com/driverforge/cli/internal/clierr"
 	"github.com/driverforge/cli/internal/driverforgeconfig"
 	"github.com/driverforge/cli/internal/project"
+	"github.com/driverforge/cli/internal/proxyrules"
 	"github.com/driverforge/cli/pkg/c4api"
 	"github.com/spf13/cobra"
 )
@@ -23,6 +24,10 @@ type validationIssue struct {
 	Call    string `json:"call,omitempty"`
 	Since   string `json:"since,omitempty"`
 	Name    string `json:"name,omitempty"`
+	Proxy   string `json:"proxy,omitempty"`
+	URL     string `json:"url,omitempty"`
+	// Seed replays the fuzz session that found the issue.
+	Seed int64 `json:"seed,omitempty"`
 }
 
 type validationOut struct {
@@ -33,6 +38,10 @@ type validationOut struct {
 	TargetProxies   []string          `json:"target_proxies"`
 	Issues          []validationIssue `json:"issues"`
 	Warnings        []validationIssue `json:"warnings"`
+	// ProxyRules is how much of each proxy's documented commands the driver
+	// handles, when Anvil's proxy rules were available.
+	ProxyRules []proxyrules.Coverage `json:"proxy_rules,omitempty"`
+	Fuzz       *fuzzOut              `json:"fuzz,omitempty"`
 }
 
 // addIssue records an issue once: checks that share parsed Lua each report a
@@ -53,6 +62,7 @@ func (r *validationOut) addIssue(issue validationIssue) {
 // validationChecks selects which checks a validate run performs.
 type validationChecks struct {
 	proxies, os, xml, globals bool
+	fuzz                      *fuzzOptions
 }
 
 var allValidationChecks = validationChecks{proxies: true, os: true, xml: true, globals: true}
@@ -60,14 +70,23 @@ var allValidationChecks = validationChecks{proxies: true, os: true, xml: true, g
 func newValidateCmd() *cobra.Command {
 	var manifest string
 	var versions bool
+	var fuzz fuzzOptions
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Validate the driver's proxies, Control4 OS compatibility, driver.xml and globals",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return validateProject(cmd, manifest, allValidationChecks)
+			checks := allValidationChecks
+			if err := fuzz.check(cmd); err != nil {
+				return err
+			}
+			if fuzz.enabled {
+				checks.fuzz = &fuzz
+			}
+			return validateProject(cmd, manifest, checks)
 		},
 	}
+	fuzz.flags(cmd)
 	cmd.PersistentFlags().StringVar(&manifest, "c4zproj", "", "path to the driver manifest (auto-detected when omitted)")
 	osCmd := &cobra.Command{
 		Use:   "os",
@@ -97,7 +116,15 @@ func newValidateCmd() *cobra.Command {
 			return validateProject(cmd, manifest, validationChecks{globals: true})
 		},
 	}
-	cmd.AddCommand(osCmd, xmlCmd, globalsCmd)
+	proxiesCmd := &cobra.Command{
+		Use:   "proxies",
+		Short: "Check the driver's proxies and the commands and notifications it exchanges with them",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return validateProject(cmd, manifest, validationChecks{proxies: true})
+		},
+	}
+	cmd.AddCommand(osCmd, xmlCmd, globalsCmd, proxiesCmd)
 	return cmd
 }
 
@@ -116,9 +143,26 @@ func validateProject(cmd *cobra.Command, manifest string, checks validationCheck
 	report := validationOut{
 		Issues: []validationIssue{}, Warnings: []validationIssue{},
 	}
+	var program *luaProgram
+	var rules []proxyrules.Rules
+	lua := func() (*luaProgram, error) {
+		if program != nil {
+			return program, nil
+		}
+		var err error
+		program, err = loadLuaProgram(proj, cfg)
+		return program, err
+	}
 	if checks.proxies {
 		if err := validateProxies(proj, cfg.Proxies, &report); err != nil {
 			return err
+		}
+		if cfg.Proxies != nil {
+			program, err := lua()
+			if err != nil {
+				return err
+			}
+			rules = validateProxyRules(cmd.Context(), proxyRulesFetcher(), cfg, program, &report)
 		}
 	}
 	if checks.os {
@@ -127,7 +171,7 @@ func validateProject(cmd *cobra.Command, manifest string, checks validationCheck
 		}
 	}
 	if checks.xml || checks.globals {
-		program, err := loadLuaProgram(proj, cfg)
+		program, err := lua()
 		if err != nil {
 			return err
 		}
@@ -142,6 +186,11 @@ func validateProject(cmd *cobra.Command, manifest string, checks validationCheck
 		}
 		if checks.globals {
 			validateGlobals(program, &report)
+		}
+	}
+	if checks.fuzz != nil {
+		if err := runFuzz(cmd, proj, cfg, *checks.fuzz, rules, &report); err != nil {
+			return err
 		}
 	}
 	report.Valid = len(report.Issues) == 0
@@ -228,6 +277,19 @@ func renderValidation(out io.Writer, report validationOut) {
 	for _, warning := range report.Warnings {
 		fmt.Fprintln(out, "⚠ "+validationMessage(warning))
 	}
+	if fuzz := report.Fuzz; fuzz != nil {
+		fmt.Fprintf(out, "Fuzzed %d session(s) of %d steps", fuzz.Sessions, fuzz.Steps)
+		if len(fuzz.FailedSeeds) > 0 {
+			fmt.Fprintf(out, "; %d failed. Replay one with: driverforge validate --fuzz --seed %d", len(fuzz.FailedSeeds), fuzz.FailedSeeds[0])
+		}
+		fmt.Fprintln(out)
+		if fuzz.Trace != nil {
+			fmt.Fprintf(out, "Steps of seed %d:\n", fuzz.Trace.Seed)
+			for _, step := range fuzz.Trace.Steps {
+				fmt.Fprintln(out, "  "+step)
+			}
+		}
+	}
 	if report.Valid {
 		fmt.Fprintln(out, "✓ Driver checks passed")
 	}
@@ -242,5 +304,9 @@ func validationMessage(issue validationIssue) string {
 		}
 	}
 	parts = append(parts, issue.Message)
-	return strings.Join(parts, ": ")
+	message := strings.Join(parts, ": ")
+	if issue.URL != "" {
+		message += " (" + issue.URL + ")"
+	}
+	return message
 }
