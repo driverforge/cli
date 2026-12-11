@@ -226,15 +226,10 @@
     "C4:urlCancelAll": "2.8.1",
     "C4:urlClearCookies": "2.9.0",
     "C4:urlClearSessionCookies": "2.9.0",
-    "C4:urlCustom": "2.10.5",
-    "C4:urlDelete": "2.10.5",
-    "C4:urlGet": "2.10.5",
     "C4:urlGetCookies": "2.9.0",
     "C4:urlGetCookiesForDomain": "2.9.0",
     "C4:urlGetOption": "2.9.0",
     "C4:urlGetTickets": "2.8.1",
-    "C4:urlPost": "2.10.5",
-    "C4:urlPut": "2.10.5",
     "C4:urlSetOption": "2.8.1",
     "C4:urlSetProxy": "1.6.0",
     "C4:urlSetTimeout": "1.6.0"
@@ -257,6 +252,11 @@
     "C4:SetOnResult",
     "C4:UnregisterAllSystemEvents",
     "C4:UnregisterSystemEvent",
-    "C4:Unzip"
+    "C4:Unzip",
+    "C4:urlCustom",
+    "C4:urlDelete",
+    "C4:urlGet",
+    "C4:urlPost",
+    "C4:urlPut"
   ]
 }

@@ -24,9 +24,9 @@ const member = /\bC4[:.]([A-Za-z_]\w*)\b/g;
 
 function declaration(text, path) {
   if (path.endsWith('/22.5_mqtt/_0-Header.md')) return ['MQTT'];
-  if (path.endsWith('/35_url/_0-Header.md')) {
-    return [...new Set([...text.matchAll(/\bC4:(url(?:Custom|Delete|Get|Post|Put)?)\s*\(/g)].map((m) => m[1]))];
-  }
+  // The URL interface's version is its own. The calls it lists as replaced
+  // predate it, and the reference gives them no version of their own.
+  if (path.endsWith('/35_url/_0-Header.md')) return ['url'];
   const heading = text.match(/^## +([A-Za-z_][\w\\]*)(?:\(\))? *\r?$/m)?.[1]?.replaceAll('\\', '');
   if (heading === 'GenerateCSR_RSA') return ['GenerateCSR_RSA'];
   const signature = text.match(/^### +Signature\s*\n([\s\S]*?)(?=^#{1,6} |^\| |$(?![\s\S]))/mi)?.[1];
@@ -59,6 +59,11 @@ function generate(checkout, revision) {
     const version = versionIn(text);
     for (const method of declaration(text, path)) {
       const name = 'C4:' + method;
+      if (path.endsWith('/35_url/_0-Header.md')) {
+        for (const replaced of text.matchAll(/^- +`C4:(url(?:Custom|Delete|Get|Post|Put))\(\)`/gm)) {
+          unstated.add('C4:' + replaced[1]);
+        }
+      }
       if (!version) {
         unstated.add(name);
       } else if (!versions.has(name) || compare(version, versions.get(name)) < 0) {

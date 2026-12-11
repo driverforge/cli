@@ -21,6 +21,8 @@ func TestVersionTableAndExportAgree(t *testing.T) {
 	for method, expected := range map[string]string{
 		"C4:GetDriverConfigInfo": "2.8.0", "C4:GetTime": "3.2.3", "C4:FileOpen": "1.6.0",
 		"C4:SendToProxy": "1.6.0", "C4:GetDriverConfigInfoById": "4.2.0", "C4:MQTT": "",
+		// The URL interface is 2.10.5; the urlGet family it replaces is older.
+		"C4:url": "2.10.5", "C4:urlGet": "",
 	} {
 		got, err := Since(method)
 		if err != nil || got != expected || got != data.Versions[method] {
