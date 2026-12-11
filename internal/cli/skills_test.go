@@ -227,6 +227,9 @@ func TestSkillsNameOnlyRealCodesAndFields(t *testing.T) {
 			case "search_control4_docs", "get_control4_doc", "<minimum_os_version>":
 				continue // MCP documentation tools and a DriverWorks XML element
 			}
+			if strings.HasSuffix(m[1], ".lua") {
+				continue // a driver repo's file, such as spec/harness_ext.lua
+			}
 			for _, seg := range regexp.MustCompile(`[^a-z_]+`).Split(m[1], -1) {
 				if snakeRE.MatchString(seg) && !known[seg] {
 					t.Errorf("%s names %q, which the CLI doesn't emit", file, seg)
