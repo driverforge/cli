@@ -1,6 +1,9 @@
 ExecuteAction
 ExecuteCommand
 FinishedWithNotificationAttachment
+GetCommandParamList
+GetCommands
+GetConditionals
 GetNotificationAttachmentBytes
 GetNotificationAttachmentFile
 GetNotificationAttachmentURL
@@ -56,6 +59,7 @@ OnDriverDestroyed
 OnDriverDisabled
 OnDriverInit
 OnDriverLateInit
+OnDriverRemovedFromProject
 OnDriverUpdate
 OnEventAdded
 OnEventFired
@@ -96,6 +100,7 @@ OnNetworkBindingUnregistered
 OnPhysicalDeviceAdded
 OnPhysicalDeviceRemoved
 OnPIP
+OnPoll
 OnProjectChanged
 OnProjectClear
 OnProjectEnterLock
@@ -145,6 +150,10 @@ OnZigbeeNodesChanged
 OnZigbeeNodeUpdateFailed
 OnZigbeeNodeUpdateStatus
 OnZigbeeNodeUpdateSucceeded
+OnZigbeeOnlineStatusChanged
+OnZigbeePacketFailed
+OnZigbeePacketIn
+OnZigbeePacketSuccess
 OnZigBeeStickPresent
 OnZigBeeStickRemoved
 OnZigbeeZapsChanged
@@ -154,4 +163,5 @@ ReceivedAsync
 ReceivedFromNetwork
 ReceivedFromProxy
 ReceivedFromSerial
+TestCondition
 UIRequest

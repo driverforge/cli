@@ -20,10 +20,15 @@ done
 sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' \
   "$ROOT/anvil-agent/src/lib/ca_cert.lua" > "$DEST/broker-ca.pem"
 
-# The Director callbacks the SDK knows, from its EventHandlers table: the
-# stub only defines handler globals the real driver defines, and this list is
-# what separates a handler from any other top-level function.
-sed -n '/EventHandlers = {/,/^        },/p' "$ROOT/sdk/src/client.lua" \
-  | sed -n 's/^ *\([A-Za-z0-9_]*\) = \1,$/\1/p' | sort -u > "$DEST/callbacks.txt"
+# The Director callbacks the SDK knows, from its HANDLER_NAMES list: the stub
+# only defines handler globals the real driver defines, and this list is what
+# separates a handler from any other top-level function.
+sed -n '/^local HANDLER_NAMES = {/,/^}/p' "$ROOT/sdk/src/client.lua" \
+  | sed -n "s/^ *'\([A-Za-z0-9_]*\)',\$/\1/p" | sort -u > "$DEST/callbacks.txt"
+
+if [ ! -s "$DEST/callbacks.txt" ]; then
+  echo "no callbacks found in $ROOT/sdk/src/client.lua: has HANDLER_NAMES moved?" >&2
+  exit 1
+fi
 
 echo "vendored remote4 assets from $SRC ($(wc -l < "$DEST/callbacks.txt" | tr -d ' ') known callbacks)"
