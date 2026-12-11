@@ -19,7 +19,7 @@ import (
 	"strings"
 )
 
-//go:embed all:anvil-driver-dev-cycle all:c4-controller all:c4-pr-review all:c4-review-driver
+//go:embed all:anvil-driver-dev-cycle all:c4-*
 var content embed.FS
 
 // sharedRules is written into every current skill as RulesPath, so each

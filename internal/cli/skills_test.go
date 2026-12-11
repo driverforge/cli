@@ -196,13 +196,20 @@ func TestSkillsNameOnlyRealCodesAndFields(t *testing.T) {
 		telemetryread.ReasonUntilMatch, telemetryread.ReasonMinEvents,
 		string(agent.StateConfirmedWithErrors),
 		"wait_timeout", // runWait's timeout error
+		codeValidationFailed,
+		// validate's issue and warning codes
+		"proxy_missing", "proxy_unconfigured", "proxies_undeclared", "api_requires_newer_os",
+		"proxy_command_unhandled", "proxy_notification_param_missing", "proxy_notification_undocumented",
+		"proxy_notification_param_undocumented", "proxy_rules_unavailable", "proxy_rules_unknown",
+		"fuzz_driver_error", "fuzz_timers_piling", "fuzz_notification_param_missing",
+		"fuzz_command_unanswered", "fuzz_notification_undocumented", "runtime_unavailable",
 		// details keys
 		"retry_after_ms", "window_minutes", "last_seen_at",
 	} {
 		known[c] = true
 	}
 	for _, v := range []any{envelope{}, scopeOut{}, waitOut{}, warning{}, cmdErr{}, truncatedRef{},
-		telemetryread.Truncated{}, shipOut{}, initOut{}, initProjectOut{}, initChangeOut{}, errorGroupOut{}, latestOccurrenceOut{}} {
+		telemetryread.Truncated{}, shipOut{}, validationOut{}, validationIssue{}, fuzzOut{}, fuzzTraceOut{}, initOut{}, initProjectOut{}, initChangeOut{}, errorGroupOut{}, latestOccurrenceOut{}} {
 		for _, f := range jsonFields(reflect.TypeOf(v)) {
 			known[f] = true
 		}

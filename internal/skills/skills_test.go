@@ -2,6 +2,7 @@ package skills
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,8 +24,19 @@ func TestListReadsFrontmatter(t *testing.T) {
 			t.Errorf("%s description = %q", skill.Name, skill.Description)
 		}
 	}
-	if want := []string{devCycle, "c4-pr-review", "c4-review-driver"}; !slices.Equal(names, want) {
-		t.Fatalf("List() = %v, want %v", names, want)
+	// Every c4- folder is a skill, listed under its folder's name; the
+	// retired skill is embedded only so old installs are recognised.
+	dirs, err := fs.Glob(content, "c4-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(names, dirs) {
+		t.Fatalf("List() = %v, want %v", names, dirs)
+	}
+	for _, want := range []string{devCycle, "c4-pr-review", "c4-review-driver"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("List() = %v, missing %s", names, want)
+		}
 	}
 }
 
