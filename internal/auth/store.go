@@ -12,12 +12,14 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/driverforge/cli/internal/clierr"
+	"github.com/driverforge/cli/internal/userconfig"
 )
 
 // keyringService is the service name under which credentials are stored in the
-// OS secret store. The account is the auth host so multiple environments
-// coexist (see authHost).
-const keyringService = "driverforge-cli"
+// OS secret store: driverforge-cli for a release, and a dev build's own name for
+// a dev build. The account is the auth host so multiple environments coexist
+// (see authHost).
+func keyringService() string { return userconfig.AppDir + "-cli" }
 
 // ErrNotLoggedIn is returned by the store and session when no credentials are
 // present. It is a clierr.UserError so it renders as a friendly card (and is
@@ -162,13 +164,13 @@ func Delete() error {
 type keyringBackend struct{}
 
 func (keyringBackend) get(account string) (string, error) {
-	return keyring.Get(keyringService, account)
+	return keyring.Get(keyringService(), account)
 }
 func (keyringBackend) set(account, secret string) error {
-	return keyring.Set(keyringService, account, secret)
+	return keyring.Set(keyringService(), account, secret)
 }
 func (keyringBackend) del(account string) error {
-	return keyring.Delete(keyringService, account)
+	return keyring.Delete(keyringService(), account)
 }
 
 // keyringUsable reports whether the OS secret store works, probing at most
@@ -178,10 +180,10 @@ func (keyringBackend) del(account string) error {
 // extra keychain writes per operation.
 var keyringUsable = sync.OnceValue(func() bool {
 	const probe = "driverforge-keyring-probe"
-	if err := keyring.Set(keyringService, probe, "1"); err != nil {
+	if err := keyring.Set(keyringService(), probe, "1"); err != nil {
 		return false
 	}
-	_ = keyring.Delete(keyringService, probe)
+	_ = keyring.Delete(keyringService(), probe)
 	return true
 })
 
@@ -194,11 +196,11 @@ type fileBackend struct{}
 // DRIVERFORGE_AUTH_URL must never return or overwrite another environment's tokens.
 // It mirrors internal/metrics/config.go's use of os.UserConfigDir.
 func credentialsPath(account string) (string, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := userconfig.ConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "driverforge", "credentials-"+safeAccount(account)+".json"), nil
+	return filepath.Join(dir, "credentials-"+safeAccount(account)+".json"), nil
 }
 
 // safeAccount maps an account (a host[:port]) to a filename component.

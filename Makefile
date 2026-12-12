@@ -18,14 +18,37 @@ LDFLAGS := -s -w \
 # Dev-stack endpoint overrides for `make build-dev` — point a locally built CLI
 # at the dev stack (*.driverforge.test) so you don't have to set env vars each
 # run. Override on the command line if your local URLs differ.
+#
+# `driverforge run` hands the broker address to the stub it deploys, so the
+# broker must be one the controller can reach: this machine's LAN address, not
+# localhost. DEV_HOST defaults to the address of the default-route interface.
+# The dev agent (anvil-agent-dev.c4z) serves deploys on 9444 so it can run
+# alongside a production agent, which keeps 9443. It keeps its settings and
+# caches in driverforge-dev, so selecting a dev-stack organization or device
+# doesn't change an installed release's.
 AUTH_PKG     := $(MODULE)/internal/auth
+USERCONFIG_PKG := $(MODULE)/internal/userconfig
 DRIVERFORGEAPI_PKG := $(MODULE)/internal/driverforgeapi
+TELEMETRY_PKG := $(MODULE)/internal/telemetry
+REMOTE4_PKG  := $(MODULE)/internal/remote4
+CLI_PKG      := $(MODULE)/internal/cli
+DEV_IFACE     ?= $(shell route -n get default 2>/dev/null | awk '/interface:/{print $$2}')
+DEV_HOST      ?= $(shell ipconfig getifaddr $(DEV_IFACE) 2>/dev/null)
 DEV_AUTH_URL  ?= https://auth.driverforge.test
 DEV_GRAPH_URL ?= https://graph.driverforge.test/graphql
+DEV_APP_URL   ?= https://dev.driverforge.test
+DEV_CENTRIFUGO_URL ?= ws://localhost:8086/connection/websocket
+DEV_MQTT_URL  ?= tcp://$(DEV_HOST):1883
+DEV_AGENT_PORT ?= 9444
 
 DEV_LDFLAGS := $(LDFLAGS) \
 	-X $(AUTH_PKG).AuthURL=$(DEV_AUTH_URL) \
-	-X $(DRIVERFORGEAPI_PKG).GraphURL=$(DEV_GRAPH_URL)
+	-X $(DRIVERFORGEAPI_PKG).GraphURL=$(DEV_GRAPH_URL) \
+	-X $(TELEMETRY_PKG).AppURL=$(DEV_APP_URL) \
+	-X $(TELEMETRY_PKG).CentrifugoURL=$(DEV_CENTRIFUGO_URL) \
+	-X $(REMOTE4_PKG).BrokerURL=$(DEV_MQTT_URL) \
+	-X $(CLI_PKG).agentPort=$(DEV_AGENT_PORT) \
+	-X $(USERCONFIG_PKG).AppDir=driverforge-dev
 
 # Platforms for `make release` (GOOS/GOARCH pairs).
 PLATFORMS := darwin/arm64 darwin/amd64 linux/arm64 linux/amd64
@@ -48,8 +71,9 @@ build: ## Build the driverforge binary for the host platform
 
 .PHONY: build-dev
 build-dev: ## Build driverforge-dev pointed at the local dev stack (*.driverforge.test)
+	@test -n "$(DEV_HOST)" || { echo "build-dev: no LAN address found; pass DEV_HOST=<this machine's address>" >&2; exit 1; }
 	go build -trimpath -ldflags '$(DEV_LDFLAGS)' -o $(BINARY)-dev ./cmd/driverforge
-	@echo "built $(BINARY)-dev → auth=$(DEV_AUTH_URL) graph=$(DEV_GRAPH_URL)"
+	@echo "built $(BINARY)-dev → auth=$(DEV_AUTH_URL) graph=$(DEV_GRAPH_URL) mqtt=$(DEV_MQTT_URL) agent port=$(DEV_AGENT_PORT)"
 
 .PHONY: install
 install: ## Install driverforge into $GOBIN (or ~/go/bin) via go install
@@ -64,7 +88,7 @@ install-bin: build ## Install the built binary to $(PREFIX)/bin (end-user layout
 install-dev: build-dev ## Install driverforge-dev (dev-stack build) into Go's bin dir, alongside the prod driverforge
 	install -d "$(GOBINDIR)"
 	install -m 0755 "$(BINARY)-dev" "$(GOBINDIR)/$(BINARY)-dev"
-	@echo "installed $(GOBINDIR)/$(BINARY)-dev → auth=$(DEV_AUTH_URL) graph=$(DEV_GRAPH_URL)"
+	@echo "installed $(GOBINDIR)/$(BINARY)-dev → auth=$(DEV_AUTH_URL) graph=$(DEV_GRAPH_URL) mqtt=$(DEV_MQTT_URL) agent port=$(DEV_AGENT_PORT)"
 	@echo "run it as: $(BINARY)-dev   (your prod '$(BINARY)' is untouched)"
 
 .PHONY: run

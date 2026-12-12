@@ -3,6 +3,8 @@ package auth
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/driverforge/cli/internal/userconfig"
 )
 
 // lockCredentials takes a cross-process exclusive lock that serialises token
@@ -18,11 +20,10 @@ import (
 // caller re-loads credentials under the lock so it picks up a token another
 // process just refreshed.
 func lockCredentials() (release func(), err error) {
-	dir, err := os.UserConfigDir()
+	dir, err := userconfig.ConfigDir()
 	if err != nil {
 		return func() {}, nil
 	}
-	dir = filepath.Join(dir, "driverforge")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return func() {}, nil
 	}

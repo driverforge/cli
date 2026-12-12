@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/driverforge/cli/internal/userconfig"
 )
 
 const schemaVersion = 1
@@ -26,11 +28,11 @@ type cache struct {
 }
 
 func cachePath() string {
-	dir, err := os.UserCacheDir()
+	dir, err := userconfig.CacheDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "driverforge", "deploys.json")
+	return filepath.Join(dir, "deploys.json")
 }
 
 func key(deviceID, filename string) string { return deviceID + "\x00" + filename }

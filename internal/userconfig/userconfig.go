@@ -11,14 +11,37 @@ import (
 	"path/filepath"
 )
 
+// AppDir names the CLI's directory under the user's config and cache
+// directories. A dev build sets it at link time, so its organization, device,
+// credentials and caches stay apart from an installed release.
+var AppDir = "driverforge"
+
+// ConfigDir is the CLI's directory under the user's config directory.
+func ConfigDir() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, AppDir), nil
+}
+
+// CacheDir is the CLI's directory under the user's cache directory.
+func CacheDir() (string, error) {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, AppDir), nil
+}
+
 // Path is the path of the named file, or "" when the user has no config
 // directory.
 func Path(name string) string {
-	dir, err := os.UserConfigDir()
+	dir, err := ConfigDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "driverforge", name)
+	return filepath.Join(dir, name)
 }
 
 // Load reads the named file into a T, or returns the zero T when the file is

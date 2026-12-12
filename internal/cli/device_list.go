@@ -19,8 +19,9 @@ import (
 // before settling (Control4 controllers announce periodically, every ~2s).
 const deviceScanWindow = 6 * time.Second
 
-// agentPort is the controller's deploy-server (and probe) port.
-const agentPort = "9443"
+// agentPort is the controller's deploy-server (and probe) port. A variable so a
+// dev build can target the dev agent's port with -ldflags -X.
+var agentPort = "9443"
 
 // agentPortInUse is agentPort, or DRIVERFORGE_AGENT_PORT when the agent's
 // Deploy Server Port property has been changed.

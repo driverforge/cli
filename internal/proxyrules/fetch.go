@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/driverforge/cli/internal/driverforgeapi"
+	"github.com/driverforge/cli/internal/userconfig"
 )
 
 // Fetcher asks Anvil for the rules. *driverforgeapi.Client satisfies it.
@@ -41,11 +42,11 @@ type cacheEntry struct {
 
 // cacheDir is where fetched rules are kept briefly. Variable for tests.
 var cacheDir = func() string {
-	dir, err := os.UserCacheDir()
+	dir, err := userconfig.CacheDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "driverforge", "proxy-rules")
+	return filepath.Join(dir, "proxy-rules")
 }
 
 var now = time.Now

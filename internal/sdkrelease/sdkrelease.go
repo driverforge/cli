@@ -35,6 +35,7 @@ import (
 
 	"github.com/driverforge/cli/internal/clierr"
 	"github.com/driverforge/cli/internal/httpclient"
+	"github.com/driverforge/cli/internal/userconfig"
 )
 
 // defaultBaseURL is the release-store root; the SDK lives under <root>/driverforge-sdk.
@@ -173,11 +174,11 @@ func Resolve(ctx context.Context, constraint string) (Release, error) {
 
 // cacheRoot is the per-user SDK cache dir (alongside context.json/credentials.json).
 func cacheRoot() (string, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := userconfig.ConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "driverforge", "sdk"), nil
+	return filepath.Join(dir, "sdk"), nil
 }
 
 // CachedPath returns the on-disk location of a given version's bundle (whether or

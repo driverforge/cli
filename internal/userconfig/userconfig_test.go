@@ -36,3 +36,27 @@ func TestSaveLoad(t *testing.T) {
 		t.Errorf("Path = %q, want it under driverforge/", Path("s.json"))
 	}
 }
+
+// A dev build names its own directory, so a selection it saves is invisible to
+// a release and the other way round.
+func TestAppDirKeepsBuildsApart(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	if err := Save("s.json", settings{Name: "release"}); err != nil {
+		t.Fatal(err)
+	}
+
+	prev := AppDir
+	AppDir = "driverforge-dev"
+	t.Cleanup(func() { AppDir = prev })
+
+	if got := Load[settings]("s.json"); got != (settings{}) {
+		t.Errorf("dev build read %+v, want nothing from the release", got)
+	}
+	for _, dir := range []func() (string, error){ConfigDir, CacheDir} {
+		if d, err := dir(); err != nil || filepath.Base(d) != "driverforge-dev" {
+			t.Errorf("dir = %q (%v), want driverforge-dev", d, err)
+		}
+	}
+}

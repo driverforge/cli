@@ -35,6 +35,7 @@ import (
 
 	"github.com/driverforge/cli/internal/background"
 	"github.com/driverforge/cli/internal/httpclient"
+	"github.com/driverforge/cli/internal/userconfig"
 )
 
 const (
@@ -293,11 +294,11 @@ func parseIntVersion(v string) (int64, bool) {
 }
 
 func cacheFile() string {
-	dir, err := os.UserCacheDir()
+	dir, err := userconfig.CacheDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "driverforge", "update-check.json")
+	return filepath.Join(dir, "update-check.json")
 }
 
 func readCache() (cacheData, bool) {
