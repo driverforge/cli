@@ -63,6 +63,7 @@ Ctrl+C stops it; run 'driverforge deploy' to restore your driver, or pass
 	cmd.Flags().StringVarP(&o.configuration, "configuration", "c", "", "build configuration to run (selects config.<name>.lua)")
 	cmd.Flags().StringVar(&o.device, "device", "", "controller to run against (name, hostname, or id)")
 	cmd.Flags().BoolVar(&o.selectDevice, "select", false, "re-select the target controller first")
+	addNoChecksFlag(cmd)
 	cmd.Flags().StringVar(&o.lua, "lua", "", "Lua 5.1 interpreter to run the driver with (default: lua5.1, luajit or lua on PATH)")
 	cmd.Flags().StringVar(&o.debugAddr, "debug", "", "connect the local Lua process to a Lua debugger listening at host:port")
 	cmd.Flags().Lookup("debug").NoOptDefVal = defaultDebugAddr

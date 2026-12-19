@@ -65,6 +65,7 @@ func newSyncCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&configuration, "configuration", "c", "", "build configuration to build and sync")
 	cmd.Flags().StringVar(&deviceFlag, "device", "", "device to sync to (name, hostname, or id)")
 	cmd.Flags().BoolVar(&selectFlag, "select", false, "re-select the target device")
+	addNoChecksFlag(cmd)
 	cmd.Flags().BoolVar(&deployFlag, "deploy", false, "do a full deploy instead of a hot-swap")
 	cmd.Flags().BoolVar(&refreshFlag, "refresh-navigators", false, "when this sync escalates to a deploy, refresh navigators even if driver.xml didn't change")
 	return cmd
@@ -228,6 +229,11 @@ func syncFramed(ctx context.Context, out io.Writer, configuration, pref string, 
 	}, hs.run)
 	shipped, dev, fallbackReason, escalateReason := hs.shipped, hs.dev, hs.fallbackReason, hs.escalateReason
 	shipped.Warnings = nonNilWarnings(warnings)
+	// A deploy this sync falls back or escalates to lists them after its own
+	// frame, from its own build.
+	if !structured() && (err != nil || fallbackReason == "" && escalateReason == "") {
+		renderBuildChecks(out, shipped.Build.Checks)
+	}
 	if err != nil {
 		return shipped, err
 	}
@@ -283,10 +289,10 @@ func needsDeploy(f ui.Progress, reason *string, why string) error {
 
 func (hs *hotSwap) run(ctx context.Context, f ui.Progress) error {
 	res, err := buildInFrame(ctx, f, hs.opts, hs.configuration)
+	hs.shipped.Build = buildOutOf(res, hs.configuration)
 	if err != nil {
 		return err
 	}
-	hs.shipped.Build = buildOutOf(res, hs.configuration)
 	filename := res.ArtifactName + ".c4z"
 
 	// Resolve the device before the hot-swap decisions, so every fallback and

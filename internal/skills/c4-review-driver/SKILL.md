@@ -18,9 +18,9 @@ driver as it stands, not the story of how it was written.
 1. Read the repo's agent instructions. If they have a "Review dimensions"
    section, add those to the list below. Their house rules count as review
    criteria.
-2. Run the checks yourself: `driverforge build`, the repo's tests (`busted` if
-   it has a `spec/` folder), `driverforge validate`, and the repo's own
-   linters. Their failures are must-fix findings.
+2. Run the checks yourself: `driverforge build --dry-run`, the repo's tests
+   (`busted` if it has a `spec/` folder), `driverforge fuzz`, and the repo's
+   own linters. Their failures are must-fix findings.
 
 ## Dimensions
 
@@ -28,9 +28,11 @@ Review each one separately, using a separate agent per dimension if your tool
 has them, so none gets skimmed:
 
 1. Features: everything in the spec, or the stated scope, works.
-2. Validation: `driverforge validate` passes, covering the proxies in the
-   config, every C4 call on the oldest `supportedOs` release, driver.xml
-   against the code, and undefined globals.
+2. Validation: `driverforge build --dry-run` passes, covering the proxies,
+   every C4 call on driver.xml's `<minimum_os_version>`, driver.xml against
+   the code, and names nothing defines; and `driverforge fuzz` passes, with
+   its coverage showing it reached the proxy commands and driver.xml
+   programming.
 3. State after a reboot, going offline and reconnecting.
 4. Polling, backoff and timers: nothing leaks, spins or piles up.
 5. Auth, secrets and redaction in logs.
@@ -38,8 +40,9 @@ has them, so none gets skimmed:
 7. Error handling and Anvil instrumentation.
 8. Memory and CPU on the controller.
 9. driver.xml consistency: properties, actions, events and conditionals.
-   `driverforge validate xml` covers properties, actions and conditionals;
-   check events by reading the code.
+   `driverforge build --dry-run` checks properties, actions, commands, events,
+   connections and conditionals against the code; check what the Lua computes
+   (event names, binding ids) by reading it.
 10. Lua style and LuaDoc.
 11. Docs match behaviour.
 12. Changelog and version.

@@ -1,5 +1,10 @@
 package ui
 
+import (
+	"charm.land/lipgloss/v2"
+	"github.com/muesli/termenv"
+)
+
 // Success renders a green, check-marked success line for inline status output.
 func Success(msg string) string { return okStyle.Render("✓ " + msg) }
 
@@ -35,3 +40,28 @@ func Heading(msg string) string { return titleStyle.Render(msg) }
 // process keeps going (a failed callback under `driverforge run`, say) — the
 // counterpart of Success/Warning, not a fatal-error banner.
 func Failure(msg string) string { return errStyle.Render(msg) }
+
+// Tip renders an actionable suggestion in the brighter gold the error cards
+// use for theirs.
+func Tip(msg string) string {
+	return lipgloss.NewStyle().Foreground(colTip).Bold(true).Width(cardWidth()).Render("💡 " + msg)
+}
+
+// Note renders information that needs no action, wrapped like a tip but
+// muted, so it doesn't read as a warning.
+func Note(msg string) string {
+	return mutedStyle.Width(cardWidth()).Render(msg)
+}
+
+// Link makes text an OSC-8 hyperlink to url. Terminals that support it make
+// the text clickable; others show the text alone, so say the URL elsewhere
+// when it matters.
+func Link(url, text string) string {
+	return termenv.Hyperlink(url, text)
+}
+
+// ErrorLine renders one reported problem, such as a validate finding.
+func ErrorLine(msg string) string { return errStyle.Render("✗ " + msg) }
+
+// WarnLine renders one reported advisory.
+func WarnLine(msg string) string { return warnStyle.Render("⚠ " + msg) }

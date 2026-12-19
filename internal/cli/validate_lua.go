@@ -9,6 +9,7 @@ import (
 
 	"github.com/driverforge/cli/internal/driverforgeconfig"
 	"github.com/driverforge/cli/internal/initdriver"
+	"github.com/driverforge/cli/internal/luaignore"
 	"github.com/driverforge/cli/internal/lualint"
 	"github.com/driverforge/cli/internal/project"
 )
@@ -21,13 +22,20 @@ type luaSource struct {
 	analysis lualint.File
 	parseErr error
 	sdk      bool // the embedded Driverforge SDK bundle
+	excluded bool // matched by checks.exclude
+	ignores  *luaignore.Set
 }
+
+// owned reports whether validate reports findings in the file: it is
+// neither the SDK nor excluded.
+func (s *luaSource) owned() bool { return !s.sdk && !s.excluded }
 
 // luaProgram is every Lua file any build of the driver can include, analysed
 // once per validate run.
 type luaProgram struct {
-	files    []*luaSource
-	parseErr bool
+	files      []*luaSource
+	parseErr   bool
+	exclusions *exclusions
 }
 
 // walkLua calls fn for each Lua file under the source directory, skipping
@@ -53,13 +61,19 @@ func walkLua(proj project.Project, fn func(path, relative string) error) error {
 
 func loadLuaProgram(proj project.Project, cfg *driverforgeconfig.Config) (*luaProgram, error) {
 	bundle := filepath.Clean(initdriver.VendorBundlePath(proj.SrcDir, cfg.SDKDir))
-	program := &luaProgram{}
-	err := walkLua(proj, func(path, relative string) error {
+	excluded, err := loadExclusions(cfg)
+	if err != nil {
+		return nil, err
+	}
+	program := &luaProgram{exclusions: excluded}
+	err = walkLua(proj, func(path, relative string) error {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		source := &luaSource{path: path, relative: relative, data: data, sdk: filepath.Clean(path) == bundle}
+		source := &luaSource{path: path, relative: relative, data: data, sdk: filepath.Clean(path) == bundle,
+			ignores: luaignore.Parse(data)}
+		source.excluded = !source.sdk && excluded.match(relative)
 		source.analysis, source.parseErr = lualint.Analyze(data, relative)
 		program.parseErr = program.parseErr || source.parseErr != nil
 		program.files = append(program.files, source)

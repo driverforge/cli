@@ -56,6 +56,7 @@ func newDeployCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&selectFlag, "select", false, "re-select the target device before deploying")
 	cmd.Flags().BoolVar(&refreshFlag, "refresh-navigators", false, "refresh navigators even when driver.xml didn't change (they refresh automatically when it did)")
 	cmd.Flags().BoolVar(&forceFlag, "force", false, "deploy even when the controller does not meet the driver OS minimum")
+	addNoChecksFlag(cmd)
 	return cmd
 }
 
@@ -262,10 +263,10 @@ func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, config
 		DetailsOpen: flagVerbose,
 	}, func(ctx context.Context, f ui.Progress) error {
 		res, err := buildInFrame(ctx, f, opts, configuration)
+		shipped.Build = buildOutOf(res, configuration)
 		if err != nil {
 			return err
 		}
-		shipped.Build = buildOutOf(res, configuration)
 		filename := res.ArtifactName + ".c4z"
 		hash, err := structuralHashOfC4z(res.C4zPath)
 		if err != nil {
@@ -332,6 +333,9 @@ func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, config
 		return nil
 	})
 	shipped.Warnings = nonNilWarnings(warnings)
+	if !structured() {
+		renderBuildChecks(out, shipped.Build.Checks)
+	}
 	if err != nil {
 		return shipped, err
 	}

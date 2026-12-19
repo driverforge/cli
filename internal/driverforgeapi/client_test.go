@@ -484,3 +484,23 @@ func TestUpdateDeviceNameClearsWithNull(t *testing.T) {
 		t.Errorf("friendlyName not sent as null: %s", gotBody)
 	}
 }
+
+// A GraphQL rejection keeps the server's message, never the body, which a
+// development server fills with stack traces.
+func TestGraphRejectionKeepsTheMessageNotTheBody(t *testing.T) {
+	stubLogin(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"errors":[{"message":"Cannot query field \"x\" on type \"Query\".","extensions":{"code":"GRAPHQL_VALIDATION_FAILED","stacktrace":["GraphQLError: at /srv/node_modules/graphql/validate.js:1"]}}]}`)
+	}))
+	defer srv.Close()
+	t.Setenv("DRIVERFORGE_GRAPH_URL", srv.URL)
+	_, err := New().ListOrganizations(context.Background())
+	var graphErr *GraphError
+	if !errors.As(err, &graphErr) || graphErr.Code != "GRAPHQL_VALIDATION_FAILED" || graphErr.Status != http.StatusBadRequest {
+		t.Fatalf("err = %#v", err)
+	}
+	if got := err.Error(); got != `graph api: HTTP 400: Cannot query field "x" on type "Query".` || strings.Contains(got, "stacktrace") {
+		t.Errorf("message = %q", got)
+	}
+}

@@ -12,8 +12,9 @@ It applies throughout.
 
 1. **Check out the PR's head commit** and note its hash. Your review applies to
    that commit only.
-2. **Re-run the checks:** `driverforge build`, the repo's tests (`busted` if it
-   has a `spec/` folder), `driverforge validate`, and the repo's own linters.
+2. **Re-run the checks:** `driverforge build --dry-run`, the repo's tests
+   (`busted` if it has a `spec/` folder), `driverforge fuzz`, and the repo's
+   own linters.
    Don't trust a CI result you haven't reproduced.
 3. **Read the diff** against the repo's agent instructions. Look in particular
    for:
@@ -31,6 +32,10 @@ It applies throughout.
 
 ## In CI
 
-The checks need the `driverforge` CLI and the repo's test tools on the runner;
-`driverforge build` and `driverforge validate` need no controller or sign-in.
+The checks need the `driverforge` CLI and the repo's test tools on the runner,
+and no controller. The proxy check needs sign-in for the proxy
+rules, and warns without it; `driverforge fuzz` needs Lua 5.1 and Harness.
+In CI, fuzz with random seeds like anywhere else: a failure prints the seed
+that reproduces it, so quote that seed in the review and replay it with
+`--seed`.
 Post with the job's own token, and never print it.

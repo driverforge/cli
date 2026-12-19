@@ -270,27 +270,32 @@ func matchingEnd(src []byte, fromOffset int) (endStart, endEnd int, ok bool) {
 	return 0, 0, false
 }
 
-// InlineCommentLines returns trailing line comments, keyed by 1-based line.
-// Comment-like tokens inside strings and standalone comments are excluded.
-func InlineCommentLines(src []byte) map[int]string {
+// CommentLines classifies each line of Lua source, keyed by 1-based line:
+// comments holds the text after "--" of each line comment, trailing code or
+// standing alone; code marks the lines with code on them. Comment-like
+// tokens inside strings are excluded.
+func CommentLines(src []byte) (comments map[int]string, code map[int]bool) {
 	masked := stripComments(src)
-	comments := make(map[int]string)
+	comments, code = map[int]string{}, map[int]bool{}
 	for i, line := range bytes.Split(src, []byte("\n")) {
-		code := masked[:len(line)]
+		kept := masked[:len(line)]
 		masked = masked[len(line):]
 		if len(masked) > 0 {
 			masked = masked[1:]
 		}
-		if bytes.Equal(line, code) || len(bytes.TrimSpace(code)) == 0 {
+		if len(bytes.TrimSpace(kept)) > 0 {
+			code[i+1] = true
+		}
+		if bytes.Equal(line, kept) {
 			continue
 		}
 		index := 0
-		for line[index] == code[index] {
+		for line[index] == kept[index] {
 			index++
 		}
-		if bytes.HasPrefix(line[index:], []byte("--")) {
+		if bytes.HasPrefix(line[index:], []byte("--")) && !bytes.HasPrefix(line[index:], []byte("--[")) {
 			comments[i+1] = strings.TrimSpace(string(line[index+2:]))
 		}
 	}
-	return comments
+	return comments, code
 }

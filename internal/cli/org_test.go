@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"path/filepath"
 	"testing"
 
 	"github.com/driverforge/cli/internal/clierr"
@@ -11,8 +12,9 @@ import (
 func isolateConfig(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)            // darwin
-	t.Setenv("XDG_CONFIG_HOME", dir) // linux
+	t.Setenv("HOME", dir)                                   // darwin
+	t.Setenv("XDG_CONFIG_HOME", dir)                        // linux
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache")) // linux; caches like the proxy rules'
 }
 
 // `driverforge org current` prints just the slug when an org is selected.

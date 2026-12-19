@@ -82,10 +82,14 @@ type Options struct {
 	// CLI computes it — from the project's versioning scheme for --increment
 	// and deploys, or the user's --version value (driverpackager parity). Empty
 	// leaves <version> exactly as authored.
-	Version   string
-	MinimumOS string // optional Control4 OS minimum stamped into the packaged XML only
-	Unpack    bool   // also extract the .c4z to DistDir/<ArtifactName>/
-	Sourcemap bool   // emit DistDir/<ArtifactName>.lua.map
+	Version string
+	// DryRun runs the whole pipeline, prepackage commands included, into a
+	// temporary directory it then removes: no artifact in DistDir, the
+	// version bump not persisted, no postpackage commands.
+	DryRun bool
+
+	Unpack    bool // also extract the .c4z to DistDir/<ArtifactName>/
+	Sourcemap bool // emit DistDir/<ArtifactName>.lua.map
 	Verbose   bool
 
 	// ManifestPath overrides the manifest location ("" => SrcDir/manifest.c4zproj),
@@ -143,6 +147,14 @@ type Result struct {
 // anywhere reports against the step that owns it without every phase repeating
 // that plumbing.
 func Build(ctx context.Context, o Options) (Result, error) {
+	if o.DryRun {
+		dist, err := os.MkdirTemp("", "driverforge-dry-run-*")
+		if err != nil {
+			return Result{}, err
+		}
+		defer os.RemoveAll(dist)
+		o.DistDir = dist
+	}
 	b := newBuilder(ctx, o)
 	defer b.cleanupWork()
 
@@ -167,6 +179,13 @@ func Build(ctx context.Context, o Options) (Result, error) {
 			b.emit(p.step, StepFail, "", err)
 			return Result{}, err
 		}
+	}
+
+	if o.DryRun {
+		// Nothing was written that outlives the build.
+		b.res.C4zPath, b.res.UnpackedDir, b.res.SourceMapPath = "", "", ""
+		b.emit(StepDone, StepOK, "", nil)
+		return b.res, nil
 	}
 
 	// Postpackage runs after everything the progress UI narrates, and a failure
@@ -457,12 +476,6 @@ func (b *builder) transformDriverXML() error {
 	if err != nil {
 		return err
 	}
-	if b.o.MinimumOS != "" {
-		srcXML, err = b.stampMinimumOS(srcXML)
-		if err != nil {
-			return err
-		}
-	}
 	outXML, encInfo, err := driverxml.Transform(srcXML, driverxml.Edits{
 		NameSuffix: b.suffix, Modified: b.now, Encrypt: b.o.Encrypt,
 	})
@@ -472,24 +485,6 @@ func (b *builder) transformDriverXML() error {
 	b.outXML, b.encInfo = outXML, encInfo
 	b.emit(StepDriverXML, StepOK, "", nil)
 	return nil
-}
-
-func (b *builder) stampMinimumOS(src []byte) ([]byte, error) {
-	compat, err := driverxml.ReadCompatibility(src)
-	if err != nil {
-		return nil, err
-	}
-	if compat.MinimumOS == b.o.MinimumOS {
-		return src, nil
-	}
-	if compat.MinimumOS != "" {
-		b.warn(StepDriverXML, fmt.Sprintf("source minimum_os_version %s differs from supportedOs minimum %s; packaging %s",
-			compat.MinimumOS, b.o.MinimumOS, b.o.MinimumOS))
-		if b.o.WarningsAsErrors {
-			return nil, &WarningsAsErrorsError{Count: len(b.res.Warnings)}
-		}
-	}
-	return driverxml.WriteMinimumOS(src, b.o.MinimumOS)
 }
 
 func (b *builder) encryptScript() error {
@@ -540,7 +535,11 @@ func (b *builder) packArtifact() error {
 		return err
 	}
 	b.res.C4zPath = b.c4zPath
-	b.emit(StepPack, StepOK, b.c4zPath, nil)
+	packed := b.c4zPath
+	if b.o.DryRun {
+		packed = "dry run, not kept"
+	}
+	b.emit(StepPack, StepOK, packed, nil)
 	return nil
 }
 
@@ -587,7 +586,7 @@ func (b *builder) writeSourceMap() error {
 // produced by now, and this runs before the postpackage commands, which may read
 // the bumped driver.xml.
 func (b *builder) persistVersion() error {
-	if b.versionWriteBack == nil {
+	if b.versionWriteBack == nil || b.o.DryRun {
 		return nil
 	}
 	return os.WriteFile(b.driverXMLPath, b.versionWriteBack, 0o644)

@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
-	"strings"
 
-	"github.com/driverforge/cli/internal/initdriver"
 	"github.com/yuin/gopher-lua/ast"
 	"github.com/yuin/gopher-lua/parse"
 )
@@ -16,7 +14,6 @@ type Call struct {
 	Name    string
 	Line    int
 	Guarded bool
-	Ignored bool
 }
 
 // Calls parses Lua without executing it and finds direct calls to C4 methods.
@@ -25,14 +22,13 @@ func Calls(source []byte, filename string) ([]Call, error) {
 	if err != nil {
 		return nil, fmt.Errorf("control4 os: parsing Lua: %w", err)
 	}
-	scan := callScanner{comments: initdriver.InlineCommentLines(source)}
+	scan := callScanner{}
 	scan.block(chunk, nil)
 	return scan.calls, nil
 }
 
 type callScanner struct {
-	comments map[int]string
-	calls    []Call
+	calls []Call
 }
 
 func (s *callScanner) block(stmts []ast.Stmt, guards []string) {
@@ -125,12 +121,7 @@ func (s *callScanner) record(call *ast.FuncCallExpr, guards []string) {
 		return
 	}
 	name := "C4:" + method
-	comment := strings.Fields(s.comments[call.Line()])
-	ignored := false
-	if len(comment) > 0 && comment[0] == "driverforge:ignore-os" {
-		ignored = len(comment) == 1 || !strings.HasPrefix(comment[1], "C4:") || comment[1] == name
-	}
-	s.calls = append(s.calls, Call{Name: name, Line: call.Line(), Guarded: slices.Contains(guards, method), Ignored: ignored})
+	s.calls = append(s.calls, Call{Name: name, Line: call.Line(), Guarded: slices.Contains(guards, method)})
 }
 
 func isIdent(expr ast.Expr, name string) bool {

@@ -34,6 +34,7 @@ func newBuildCmd() *cobra.Command {
 		noSuffix         bool
 		allowExecute     bool
 		warningsAsErrors bool
+		dryRun           bool
 	)
 	cmd := &cobra.Command{
 		Use:   "build",
@@ -78,10 +79,6 @@ func newBuildCmd() *cobra.Command {
 				noSuffixEffective = noSuffix
 			}
 
-			minimumOS, err := projectMinimumOS(projCfg)
-			if err != nil {
-				return err
-			}
 			distDir := proj.DistDir
 			if outputDir != "" {
 				distDir = outputDir
@@ -91,7 +88,6 @@ func newBuildCmd() *cobra.Command {
 				SrcDir:           proj.SrcDir,
 				DistDir:          distDir,
 				Version:          nextVersion,
-				MinimumOS:        minimumOS,
 				ManifestPath:     proj.ManifestPath,
 				AllowExecute:     allowExecute,
 				Unpack:           unpack,
@@ -100,6 +96,7 @@ func newBuildCmd() *cobra.Command {
 				NoSuffix:         noSuffixEffective,
 				Verbose:          flagVerbose,
 				WarningsAsErrors: warningsAsErrors,
+				DryRun:           dryRun,
 				Now:              time.Now(),
 			}, configuration)
 			if err != nil {
@@ -119,7 +116,10 @@ func newBuildCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&encrypt, "encrypt", false, "encrypt the driver script for this build (--encrypt=false forces off); default follows the project config's configuration entry, then driver.xml")
 	cmd.Flags().BoolVar(&noSuffix, "no-suffix", false, "build a named configuration under the naked driver name — no artifact or display-name suffix, replacing the default build's .c4z in dist (--no-suffix=false forces suffixing back on)")
 	cmd.Flags().BoolVar(&warningsAsErrors, "warnings-as-errors", false, "fail the build (before packaging) if it emits any warning — for CI, where a warned build must not produce an artifact")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "run the checks and the whole build without writing an artifact or persisting a version bump: would this build?")
+	addNoChecksFlag(cmd)
 	cmd.MarkFlagsMutuallyExclusive("increment", "version")
+	cmd.MarkFlagsMutuallyExclusive("dry-run", "output-dir")
 	return cmd
 }
 
@@ -127,10 +127,10 @@ func newBuildCmd() *cobra.Command {
 // when non-interactive), emits build metrics, and maps anticipated failures to
 // friendly errors. Used by the standalone build command; the ship commands
 // (sync/deploy) embed the build in their own frame via buildInFrame.
-func executeBuild(cmd *cobra.Command, opts c4z.Options, configuration string) (c4z.Result, error) {
+func executeBuild(cmd *cobra.Command, opts c4z.Options, configuration string) (builtDriver, error) {
 	out := textOut(cmd)
 	if ui.Interactive(flagNoTUI) || structured() {
-		var res c4z.Result
+		var res builtDriver
 		_, err := runFrame(cmd.Context(), out, ui.FrameOptions{
 			Step:        buildingLabel(configuration),
 			DetailsOpen: flagVerbose,
@@ -140,20 +140,37 @@ func executeBuild(cmd *cobra.Command, opts c4z.Options, configuration string) (c
 			if berr != nil {
 				return berr
 			}
-			f.Step("Build complete")
+			if opts.DryRun {
+				f.Step("Dry run complete: this would build")
+			} else {
+				f.Step("Build complete")
+			}
 			return nil
 		})
+		if !structured() {
+			renderBuildChecks(out, res.checks)
+			if err == nil {
+				suggestFuzz(out, opts.SrcDir, res.checks)
+			}
+		}
 		return res, err
+	}
+	checks, err := runBuildChecks(cmd.Context(), opts)
+	if err != nil {
+		renderBuildChecks(out, checks)
+		return builtDriver{checks: checks}, err
 	}
 	opts.Progress = ui.PlainProgress(out, flagVerbose)
 	start := time.Now()
 	res, err := c4z.Build(cmd.Context(), opts)
 	emitBuildMetrics(configuration, res, err, time.Since(start))
 	if err != nil {
-		return res, clierr.AsFatal(clierr.WithCode(buildErr(err), codeBuildFailed))
+		return builtDriver{Result: res}, clierr.AsFatal(clierr.WithCode(buildErr(err), codeBuildFailed))
 	}
 	ui.PrintResultPlain(out, res)
-	return res, nil
+	renderBuildChecks(out, checks)
+	suggestFuzz(out, opts.SrcDir, checks)
+	return builtDriver{Result: res, checks: checks, dryRun: opts.DryRun}, nil
 }
 
 // buildingLabel is the frame's initial current-step line for a build:
@@ -173,7 +190,23 @@ func buildingLabel(configuration string) string {
 // cancelled, as before — a user cancel isn't a build failure); anticipated
 // failures map through buildErr and are marked fatal. Shared by build, deploy,
 // and sync, whose frames all start with a build.
-func buildInFrame(ctx context.Context, f ui.Progress, opts c4z.Options, configuration string) (c4z.Result, error) {
+func buildInFrame(ctx context.Context, f ui.Progress, opts c4z.Options, configuration string) (builtDriver, error) {
+	f.Step("Checking the driver…")
+	checks, err := runBuildChecks(ctx, opts)
+	// The findings are listed after the frame; the frame says how many.
+	// Structured output carries them typed, as the result's build.checks,
+	// so a frame warning would repeat them in its untyped warnings.
+	if checks != nil && !structured() && err == nil && len(findingWarnings(*checks)) > 0 {
+		f.Warnf("⚠ Driver checks: %s", count(len(findingWarnings(*checks)), "warning"))
+	}
+	if err != nil {
+		// No report means the checks couldn't run, such as on a bad
+		// checks.exclude pattern; the error says why.
+		if checks != nil {
+			f.Step(fmt.Sprintf("Driver checks failed: %s", checksRow(checks)[len("✗ "):]))
+		}
+		return builtDriver{checks: checks}, err
+	}
 	rec := newStepRecorder()
 	// rec.wrapProgress observes before forwarding, so rec.durs already carries
 	// the step's duration by the time the log line renders it.
@@ -209,19 +242,24 @@ func buildInFrame(ctx context.Context, f ui.Progress, opts c4z.Options, configur
 	})
 	start := time.Now()
 	res, err := c4z.Build(ctx, opts)
+	built := builtDriver{Result: res, checks: checks, dryRun: opts.DryRun}
 	if ctx.Err() != nil {
 		// A cancelled run (Ctrl-C tore the frame down) — don't skew the metrics.
-		return res, err
+		return built, err
 	}
 	emitBuildMetrics(configuration, res, err, time.Since(start))
 	if err != nil {
-		return res, clierr.AsFatal(clierr.WithCode(buildErr(err), codeBuildFailed))
+		return built, clierr.AsFatal(clierr.WithCode(buildErr(err), codeBuildFailed))
 	}
 	f.Row("driver", res.Name)
 	if res.Version != "" {
 		f.Row("version", res.Version)
 	}
-	f.Row("artifact", res.C4zPath)
+	if opts.DryRun {
+		f.Row("artifact", "none (dry run)")
+	} else {
+		f.Row("artifact", res.C4zPath)
+	}
 	if res.Encrypted {
 		f.Row("encrypted", "yes")
 	}
@@ -231,7 +269,10 @@ func buildInFrame(ctx context.Context, f ui.Progress, opts c4z.Options, configur
 	if res.SourceMapPath != "" {
 		f.Row("sourcemap", res.SourceMapPath)
 	}
-	return res, nil
+	if checks != nil {
+		f.Row("checks", checksRow(checks))
+	}
+	return built, nil
 }
 
 // configurationDefaults resolves the per-configuration defaults overlay from
@@ -261,10 +302,10 @@ func configurationDefaults(cfg *driverforgeconfig.Config, configuration string) 
 // Ship commands require an initialised project: deploy manages the driver's
 // version (and sync escalates into deploy), which needs the versioning scheme
 // `driverforge init` records.
-func buildForShip(cmd *cobra.Command, configuration string) (c4z.Result, error) {
+func buildForShip(cmd *cobra.Command, configuration string) (builtDriver, error) {
 	opts, err := shipBuildOptions(configuration)
 	if err != nil {
-		return c4z.Result{}, err
+		return builtDriver{}, err
 	}
 	return executeBuild(cmd, opts, configuration)
 }
@@ -282,13 +323,8 @@ func shipBuildOptions(configuration string) (c4z.Options, error) {
 	if err != nil {
 		return c4z.Options{}, err
 	}
-	minimumOS, err := projectMinimumOS(cfg)
-	if err != nil {
-		return c4z.Options{}, err
-	}
 	encrypt, noSuffix := configurationDefaults(cfg, configuration)
 	return c4z.Options{
-		MinimumOS:     minimumOS,
 		Configuration: configuration,
 		SrcDir:        proj.SrcDir,
 		DistDir:       proj.DistDir,
@@ -302,10 +338,10 @@ func shipBuildOptions(configuration string) (c4z.Options, error) {
 // buildForDeploy builds with the next version per the project's scheme — a
 // deploy must carry a higher <version> or Director won't reload the driver.
 // The bump is persisted to the source driver.xml after the successful build.
-func buildForDeploy(cmd *cobra.Command, configuration string) (c4z.Result, error) {
+func buildForDeploy(cmd *cobra.Command, configuration string) (builtDriver, error) {
 	opts, err := deployBuildOptions(configuration)
 	if err != nil {
-		return c4z.Result{}, err
+		return builtDriver{}, err
 	}
 	return executeBuild(cmd, opts, configuration)
 }
@@ -327,13 +363,8 @@ func deployBuildOptions(configuration string) (c4z.Options, error) {
 	if err != nil {
 		return c4z.Options{}, err
 	}
-	minimumOS, err := projectMinimumOS(cfg)
-	if err != nil {
-		return c4z.Options{}, err
-	}
 	encrypt, noSuffix := configurationDefaults(cfg, configuration)
 	return c4z.Options{
-		MinimumOS:     minimumOS,
 		Configuration: configuration,
 		SrcDir:        proj.SrcDir,
 		DistDir:       proj.DistDir,
@@ -431,25 +462,31 @@ func buildErr(err error) error {
 // buildOut is a finished build in structured output: what build reports, and
 // what deploy and sync report about the build they shipped.
 type buildOut struct {
-	Driver        string    `json:"driver"`
-	Configuration string    `json:"configuration"`
-	Version       *string   `json:"version"`
-	Artifact      string    `json:"artifact"`
-	Encrypted     bool      `json:"encrypted"`
-	Unpacked      *string   `json:"unpacked"`
-	Sourcemap     *string   `json:"sourcemap"`
-	Warnings      []warning `json:"warnings"`
+	Driver        string  `json:"driver"`
+	Configuration string  `json:"configuration"`
+	Version       *string `json:"version"`
+	// Artifact is null for a dry run, which writes none.
+	Artifact  *string   `json:"artifact"`
+	DryRun    bool      `json:"dry_run"`
+	Encrypted bool      `json:"encrypted"`
+	Unpacked  *string   `json:"unpacked"`
+	Sourcemap *string   `json:"sourcemap"`
+	Warnings  []warning `json:"warnings"`
+	// Checks is the report of the OS, driver.xml and names checks, in
+	// validate's shape; null under --no-checks.
+	Checks *validationOut `json:"checks"`
 }
 
-func buildOutOf(res c4z.Result, configuration string) buildOut {
+func buildOutOf(res builtDriver, configuration string) buildOut {
 	o := buildOut{
 		Driver: res.Name, Configuration: firstNonEmpty(configuration, "default"),
-		Version: optional(res.Version), Artifact: res.C4zPath, Encrypted: res.Encrypted,
+		Version: optional(res.Version), Artifact: optional(res.C4zPath), DryRun: res.dryRun, Encrypted: res.Encrypted,
 		Unpacked: optional(res.UnpackedDir), Sourcemap: optional(res.SourceMapPath),
 		Warnings: []warning{},
 	}
 	for _, w := range res.Warnings {
 		o.Warnings = append(o.Warnings, warning{Code: codeBuildWarning, Message: w})
 	}
+	o.Checks = res.checks
 	return o
 }

@@ -25,9 +25,44 @@ import (
 type GraphError struct {
 	Message string
 	Code    string
+	// Status is the HTTP status the server rejected the request with, or 0
+	// when the errors came in a successful response.
+	Status int
 }
 
-func (e *GraphError) Error() string { return "graph api: " + e.Message }
+func (e *GraphError) Error() string {
+	msg := "graph api: "
+	if e.Status != 0 {
+		msg += fmt.Sprintf("HTTP %d: ", e.Status)
+	}
+	return msg + e.Message
+}
+
+// firstGraphError reads a GraphQL error response body, returning its first
+// error, or nil when the body isn't one.
+func firstGraphError(body []byte) *GraphError {
+	var envelope struct {
+		Errors []struct {
+			Message    string `json:"message"`
+			Extensions struct {
+				Code string `json:"code"`
+			} `json:"extensions"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(body, &envelope) != nil || len(envelope.Errors) == 0 || envelope.Errors[0].Message == "" {
+		return nil
+	}
+	first := envelope.Errors[0]
+	return &GraphError{Message: sanitize.Terminal(first.Message), Code: sanitize.Terminal(first.Extensions.Code)}
+}
+
+// truncate shortens s to at most n bytes, marking the cut.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
 
 // RateLimitError is an HTTP 429 from the graph. RetryAfter is the server's
 // requested wait, zero when it named none.
@@ -144,7 +179,14 @@ func (c *Client) doLimit(ctx context.Context, query string, vars map[string]any,
 		// The body is server-controlled and this error can reach the terminal
 		// (and Sentry) — strip any terminal control sequences.
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<14))
-		return fmt.Errorf("graph api: HTTP %d: %s", resp.StatusCode, sanitize.Terminal(strings.TrimSpace(string(body))))
+		// A GraphQL rejection (a query the server doesn't know, say) carries
+		// its errors in the body: keep the first message and code, never the
+		// body, which a development server fills with stack traces.
+		if graphErr := firstGraphError(body); graphErr != nil {
+			graphErr.Status = resp.StatusCode
+			return graphErr
+		}
+		return fmt.Errorf("graph api: HTTP %d: %s", resp.StatusCode, truncate(sanitize.Terminal(strings.TrimSpace(string(body))), 200))
 	}
 
 	var envelope struct {

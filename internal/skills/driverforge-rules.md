@@ -17,15 +17,31 @@ step after another and don't reuse earlier conclusions.
 
 Look up DriverWorks APIs, driver.xml and proxy protocols with the Anvil MCP
 server: `search_control4_docs`, then `get_control4_doc` for the full section.
-Pass the oldest release in `supportedOs` in `.driverforge/config.json` as
-`controllerOsVersion`. If the project declares none, use driver.xml's
-`<minimum_os_version>`, or ask the person. Don't use anything whose
+Pass driver.xml's `<minimum_os_version>` as `controllerOsVersion`. If it has
+none, ask the person which Control4 OS is the oldest the driver must run on, and
+set it. Don't use anything whose
 `availableOnTarget` is false unless the driver checks for it at runtime first,
 such as `if C4.SetVariableName then`.
 
-After adding or changing C4 calls, run `driverforge validate`. It fails on any
-call that needs a newer OS than `supportedOs` allows, on driver.xml that
-disagrees with the code, and on reads of globals that nothing defines.
+After adding or changing C4 calls, run `driverforge build --dry-run`: every
+build checks the driver, and a dry run does without writing an artifact. It
+fails on malformed driver.xml and on reads of names that nothing defines. It
+warns about actions, commands and conditionals no Lua handles yet, about
+properties, events and bindings the code uses that driver.xml doesn't declare,
+and about calls that need a newer OS than driver.xml's `<minimum_os_version>`.
+It also checks the proxies, warning about proxy commands not yet handled and
+notifications sent wrong. Work through the warnings too. `driverforge fuzz`
+runs the driver under Harness with random proxy commands, driver.xml
+programming and faults in its traffic. Run it before you call a driver ready
+to ship, and after changing reconnect, retry or state handling, then tell the
+developer what it found and what it covered (the c4-proxy-validate skill
+says how to read it).
+
+Fix what the checks find. Suppress a finding only when you've checked it's
+wrong, with a `-- driverforge:ignore-<check>` comment on the line, or above
+it, that gives the reason after ` -- `. For vendored or generated code, add
+its path to `checks.exclude` in `.driverforge/config.json` rather than
+editing it. Remove any ignore reported as `ignore_unused`.
 
 ## Read the CLI's output, not its prose
 

@@ -38,15 +38,14 @@ func buildInitChanges(proj project.Project, dp driverPlan, org orgctx.Org, linke
 		return nil, err
 	}
 	cfg := driverforgeconfig.Config{
-		Compatibility: dp.compatibility,
-		Org:           org.Slug,
-		Project:       driverforgeconfig.Project{Slug: linked.Slug, Name: linked.Name},
-		SDKVersion:    dp.version,
-		SDKDir:        dp.sdkDir,
-		BuildTargets:  dp.targets,
-		Logger:        dp.logger,
-		Entry:         dp.entryRel,
-		Versioning:    dp.scheme,
+		Org:          org.Slug,
+		Project:      driverforgeconfig.Project{Slug: linked.Slug, Name: linked.Name},
+		SDKVersion:   dp.version,
+		SDKDir:       dp.sdkDir,
+		BuildTargets: dp.targets,
+		Logger:       dp.logger,
+		Entry:        dp.entryRel,
+		Versioning:   dp.scheme,
 	}
 	if dp.config != nil {
 		cfg.Template = dp.config.Template
@@ -62,6 +61,20 @@ func buildInitChanges(proj project.Project, dp driverPlan, org orgctx.Org, linke
 	}
 	if ok {
 		plan.Changes = append(plan.Changes, ch)
+	}
+	if dp.minimumOS != "" {
+		xmlPath := filepath.Join(proj.SrcDir, "driver.xml")
+		xml, err := os.ReadFile(xmlPath)
+		if err != nil {
+			return nil, err
+		}
+		updated, changed, err := withMinimumOS(xml, dp.minimumOS)
+		if err != nil {
+			return nil, err
+		}
+		if changed {
+			plan.Changes = append(plan.Changes, initdriver.Change{RelPath: relTo(proj.Dir, xmlPath), AbsPath: xmlPath, Kind: initdriver.Modify, Old: xml, New: updated})
+		}
 	}
 	return plan, nil
 }

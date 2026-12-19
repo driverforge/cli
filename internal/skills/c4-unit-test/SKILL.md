@@ -21,7 +21,9 @@ c4-controller skill. Harness's API is in [references/harness.md](references/harn
 Tests live in `spec/` and run with `busted` under Lua 5.1 or LuaJIT. If the
 repo has no `spec/` folder yet:
 
-1. Install Harness: `luarocks install driverforge/control4-harness`. If the
+1. Install Harness: `driverforge harness install`. If it says Lua, LuaRocks or
+   a library is missing, run the install command it gives, then run it again.
+   If the
    repo pins its test dependencies (a rockspec, a Makefile, CI config), add it
    there too, so CI installs the same version.
 2. Create `spec/` with one `<area>_spec.lua` per part of the driver, such as
@@ -53,8 +55,7 @@ describe("power", function()
 end)
 ```
 
-Harness runs on the oldest release in `supportedOs` in
-`.driverforge/config.json`, so a call newer than that fails the test, as it
+Harness runs on driver.xml's `<minimum_os_version>`, so a call newer than that fails the test, as it
 would on that controller. Pass `osVersion` to `Harness.new` only to test a
 runtime OS check on purpose.
 
@@ -106,7 +107,17 @@ before they go into a fixture.
 
 ## When Harness lacks a call
 
-The test fails with an error naming the call: `C4:<Method> is not mocked`.
+The test fails with an error naming the call, in one of two forms:
+
+- `C4:<Method> is in the DriverWorks reference, but Harness doesn't have a
+  built-in mock for it yet`: the method exists, so mock it.
+- `Harness can't find C4:<Method>`: it isn't documented and Harness has no
+  built-in mock for it. Fix the name first if the message suggests one ("Did you mean
+  …?"), or if the driver means a documented call. Mock an undocumented
+  method only with evidence a controller has it, such as Snap One's own
+  driver code calling it or the driver's telemetry from a controller, and say
+  in the mock's comment what that evidence is.
+
 Don't stub it inside a single test. Add it to the repo's Harness extension
 file, `spec/harness_ext.lua`, so every test gets it:
 
@@ -122,8 +133,8 @@ Look the call's reply up with `search_control4_docs` first, and make the mock
 return what the docs say, not what makes the test pass.
 
 A mock is available from the OS version the DriverWorks reference gives for
-the call, as listed by `driverforge validate os --api-versions`; on an older
-emulated OS the call is missing, as it would be on that controller. Pass a
+the call, as listed by `driverforge api-versions`; when the tests run on an
+older OS the call is missing, as it would be on that controller. Pass a
 third argument, the first OS version, only when the docs give none or the dev
 controller showed a different one:
 `Harness.Mock("C4:Method", fn, "3.3.0")`.
@@ -153,4 +164,4 @@ goes out under their name.
 `busted` runs everything; `busted -o json` gives results you can parse, and
 `busted spec/<file>_spec.lua` runs one file. Run it before every commit. A
 failing test blocks the change: don't skip or weaken it to pass. After adding
-or changing C4 calls, also run `driverforge validate`.
+or changing C4 calls, also run `driverforge build --dry-run`.

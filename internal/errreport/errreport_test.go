@@ -273,3 +273,12 @@ func TestFollowUpEmailIsOptInPerReport(t *testing.T) {
 	})
 	checkUser("manual@example.test")
 }
+
+func TestEnvironmentSetAtBuildTimeWins(t *testing.T) {
+	restore := Environment
+	t.Cleanup(func() { Environment = restore })
+	Environment = "development"
+	if got := environment(); got != "development" {
+		t.Errorf("environment() = %q", got)
+	}
+}

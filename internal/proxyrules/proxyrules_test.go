@@ -48,17 +48,14 @@ func TestCheck(t *testing.T) {
 		},
 	}
 	findings, coverage := Check([]Rules{lockRules()}, driver)
+	// Only what the guide makes mandatory: JAMMED and COLOUR may be the
+	// driver's own.
 	want := []string{
 		CodeCommandUnhandled + ":UNLOCK",
 		CodeParamMissing + ":LOCK_STAUS_CHANGED",
-		CodeParamUndocumented + ":LOCK_STAUS_CHANGED",
-		CodeNotificationUndocumented + ":JAMMED",
 	}
 	if got := codes(findings); !slices.Equal(got, want) {
 		t.Fatalf("findings = %v, want %v", got, want)
-	}
-	if !findings[0].Issue || !findings[1].Issue || findings[2].Issue || findings[3].Issue {
-		t.Errorf("severity = %+v", findings)
 	}
 	if findings[1].URL != "https://docs.example/#status" || findings[1].Line != 4 {
 		t.Errorf("location = %+v", findings[1])
@@ -74,7 +71,7 @@ type fakeFetcher struct {
 	err      error
 }
 
-func (f *fakeFetcher) ProxyValidationRules(context.Context, string, []string, []string) (driverforgeapi.ProxyValidationRules, error) {
+func (f *fakeFetcher) ProxyValidationRules(context.Context, string, []string) (driverforgeapi.ProxyValidationRules, error) {
 	f.calls++
 	return f.response, f.err
 }
@@ -92,7 +89,7 @@ func TestLoadCachesBriefly(t *testing.T) {
 	}}
 	load := func() Result {
 		t.Helper()
-		result, err := Load(context.Background(), fetcher, "CONTROL4", []string{"media_service", "lock"}, []string{"3.3.0"})
+		result, err := Load(context.Background(), fetcher, "CONTROL4", []string{"media_service", "lock"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,19 +101,26 @@ func TestLoadCachesBriefly(t *testing.T) {
 	}
 	// The same proxies in another order, offline: served from the cache.
 	fetcher.err = errors.New("offline")
-	if _, err := Load(context.Background(), fetcher, "CONTROL4", []string{"lock", "media_service"}, []string{"3.3.0"}); err != nil || fetcher.calls != 1 {
+	if _, err := Load(context.Background(), fetcher, "CONTROL4", []string{"lock", "media_service"}); err != nil || fetcher.calls != 1 {
 		t.Fatalf("cached load: err %v, calls %d", err, fetcher.calls)
 	}
+	// Expired and still offline: the stale rules are better than none.
 	clock = clock.Add(time.Hour)
-	if _, err := Load(context.Background(), fetcher, "CONTROL4", []string{"lock", "media_service"}, []string{"3.3.0"}); err == nil || fetcher.calls != 2 {
-		t.Fatalf("expired cache: err %v, calls %d", err, fetcher.calls)
+	stale, err := Load(context.Background(), fetcher, "CONTROL4", []string{"lock", "media_service"})
+	if err != nil || fetcher.calls != 2 || !stale.Stale || len(stale.Rules) != 1 {
+		t.Fatalf("expired cache: %+v, err %v, calls %d", stale, err, fetcher.calls)
+	}
+	// Back online: refreshed.
+	fetcher.err = nil
+	if fresh, err := Load(context.Background(), fetcher, "CONTROL4", []string{"lock"}); err != nil || fresh.Stale || fetcher.calls != 3 {
+		t.Fatalf("refresh: %+v, err %v, calls %d", fresh, err, fetcher.calls)
 	}
 }
 
 func TestLoadRejectsNewerFormat(t *testing.T) {
 	cacheDir = func() string { return "" }
 	fetcher := &fakeFetcher{response: driverforgeapi.ProxyValidationRules{Format: Format + 1}}
-	_, err := Load(context.Background(), fetcher, "CONTROL4", []string{"lock"}, nil)
+	_, err := Load(context.Background(), fetcher, "CONTROL4", []string{"lock"})
 	var unsupported ErrUnsupportedFormat
 	if !errors.As(err, &unsupported) {
 		t.Fatalf("err = %v", err)

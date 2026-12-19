@@ -55,16 +55,15 @@ type FileRule struct {
 
 // Manifest is a template's template.json.
 type Manifest struct {
-	SupportedOS []string            `json:"supportedOs"`
-	Proxies     []string            `json:"proxies"`
 	Description string              `json:"description"`
 	Variables   map[string]Variable `json:"variables"`
 	Files       map[string]FileRule `json:"files"`
 }
 
-// builtin variables are derived from the project name and cannot be redeclared
-// or overridden.
-var builtin = []string{"name", "slug", "id", "title", "year"}
+// builtin variables are derived from the project name, or given by the CLI
+// that renders the template (cli_version), and cannot be redeclared or
+// overridden.
+var builtin = []string{"name", "slug", "id", "title", "year", "cli_version"}
 
 var (
 	placeholderRe = regexp.MustCompile(`\$\$\{|\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)

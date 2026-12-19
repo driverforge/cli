@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestCallsReportsScopesAndInlineIgnores(t *testing.T) {
+func TestCallsReportsScopes(t *testing.T) {
 	source := `-- C4:Comment()
 local example = "C4:Fake() -- driverforge:ignore-os"
 if C4.Available and type(C4.Other) == "function" then
@@ -40,7 +40,7 @@ while C4.LoopCheck do C4:LoopCheck() end
 		{Name: "C4:New", Line: 9, Guarded: true},
 		{Name: "C4:More", Line: 11},
 		{Name: "C4:More", Line: 13, Guarded: true},
-		{Name: "C4:Skip", Line: 15, Ignored: true},
+		{Name: "C4:Skip", Line: 15},
 		{Name: "C4:Keep", Line: 16},
 		{Name: "C4:Another", Line: 17},
 		{Name: "C4:Nested", Line: 19},

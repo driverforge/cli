@@ -67,24 +67,24 @@ func RenderUserError(w io.Writer, err error) {
 	Fprintln(w, calloutBlock(accent, rows))
 }
 
-// RenderCrash writes an unexpected error (a bug) to w. On a terminal it renders
-// a red left-bordered block with an apologetic line and the underlying error as
-// dimmed technical detail; in a pipe/CI it writes a plain "error:" line. The
-// offer to report it is handled separately by errreport.
+// crashMessage is all a crash says. The error itself is internal detail: it
+// goes in the error report, and is never shown, whatever the flags.
+const crashMessage = "Something went wrong on our end — sorry about that."
+
+// RenderCrash writes an unexpected error (a bug) to w: on a terminal a red
+// left-bordered block with an apologetic line, in a pipe/CI a plain "error:"
+// line. It never shows the error. The offer to report it is handled
+// separately by errreport.
 func RenderCrash(w io.Writer, err error) {
 	if err == nil {
 		return
 	}
 	if !isTerminalWriter(w) {
-		fmt.Fprintln(w, "error:", err.Error())
+		fmt.Fprintln(w, "error: "+crashMessage)
 		return
 	}
 
-	rows := []string{
-		blockRow(colInk, true, "Something went wrong on our end — sorry about that."),
-		"",
-		blockRow(colDim, false, err.Error()),
-	}
+	rows := []string{blockRow(colInk, true, crashMessage)}
 	fmt.Fprintln(w) // breathing room from the command line above
 	Fprintln(w, calloutBlock(colRed, rows))
 }

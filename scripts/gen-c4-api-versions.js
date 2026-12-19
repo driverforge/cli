@@ -22,6 +22,24 @@ const availability = new RegExp(
 const prose = new RegExp('^This API was added in conjunction with O\\.S\\. +' + release, 'im');
 const member = /\bC4[:.]([A-Za-z_]\w*)\b/g;
 
+// The reference writes the methods of objects a driver creates (a TCP client
+// or server, a C4Ping, a url transfer) as C4:Method too. In those interfaces
+// only the page that creates the object documents a C4 call.
+const objectInterfaces = new Set(['14_lua_tcp_client', '15_lua_tcp_server', '23.5_ping', '35_url']);
+const objectConstructors = new Set(['_1-Overview.md', '_1-CREATEPINGCLIENT.md', '_0-Header.md']);
+// C4 calls filed among an object's pages.
+const misfiled = new Set(['GetUname', 'GetUptime']);
+// Pages written as C4 calls that aren't: callbacks Director makes into the
+// driver, and the byte-order pages, whose names a controller doesn't have
+// (C4:htoh_1 is nil on a controller).
+const notCalls = new Set(['GetPrivateKeyPassword', 'OnBindingChanged', 'htoh_1', 'ntoh_1']);
+
+function isCall(method, path) {
+  if (notCalls.has(method)) return false;
+  const [folder, file] = path.split(/[\\/]/).slice(-2);
+  return !objectInterfaces.has(folder) || objectConstructors.has(file) || misfiled.has(method);
+}
+
 function declaration(text, path) {
   if (path.endsWith('/22.5_mqtt/_0-Header.md')) return ['MQTT'];
   // The URL interface's version is its own. The calls it lists as replaced
@@ -57,7 +75,7 @@ function generate(checkout, revision) {
   for (const path of files(join(checkout, 'source', 'includes')).sort()) {
     const text = readFileSync(path, 'utf8').replace(/^\uFEFF/, '');
     const version = versionIn(text);
-    for (const method of declaration(text, path)) {
+    for (const method of declaration(text, path).filter((method) => isCall(method, path))) {
       const name = 'C4:' + method;
       if (path.endsWith('/35_url/_0-Header.md')) {
         for (const replaced of text.matchAll(/^- +`C4:(url(?:Custom|Delete|Get|Post|Put))\(\)`/gm)) {

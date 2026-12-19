@@ -36,9 +36,16 @@ func ensureInit() bool {
 	return initOK
 }
 
+// Environment, when set at build time, names the Sentry environment reports
+// are tagged with. `make build-dev` sets it to "development".
+var Environment = ""
+
 // environment tags released builds as "production" and local/dev builds
-// (version "dev") as "development".
+// (version "dev", or a build that sets Environment) as "development".
 func environment() string {
+	if Environment != "" {
+		return Environment
+	}
 	if buildinfo.Version == "" || buildinfo.Version == "dev" {
 		return "development"
 	}

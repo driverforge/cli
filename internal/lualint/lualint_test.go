@@ -20,8 +20,8 @@ function LUA_ACTION.AddRelays(params) return params.ACTION end
 function Device:Refresh() return self, missingInMethod end
 _G.FromGlobalTable = 1
 rawset(_G, "FromRawset", 1)
-print(gCounter, typo) -- driverforge:ignore-globals typo
-print(other) -- driverforge:ignore-globals typo
+print(gCounter, typo) -- driverforge:ignore-names typo
+print(other) -- driverforge:ignore-names typo
 `
 	file, err := Analyze([]byte(src), "driver.lua")
 	if err != nil {
@@ -47,12 +47,9 @@ print(other) -- driverforge:ignore-globals typo
 		}
 	}
 	for name, line := range map[string]int{"undefinedLoop": 5, "LUA_ACTION": 11, "Device": 12, "missingInMethod": 12, "other": 16} {
-		if ref, ok := reads[name]; !ok || ref.Line != line || ref.Ignored {
-			t.Errorf("read %s = %+v, want line %d not ignored", name, ref, line)
+		if ref, ok := reads[name]; !ok || ref.Line != line {
+			t.Errorf("read %s = %+v, want line %d", name, ref, line)
 		}
-	}
-	if !reads["typo"].Ignored {
-		t.Errorf("typo should be ignored: %+v", reads["typo"])
 	}
 	for _, name := range []string{"AddRelays", "Refresh", "ACTION", "helper"} {
 		if !file.Mentions[name] {
@@ -79,9 +76,6 @@ local function shadow(Properties) return Properties["Local"] end
 	var got []string
 	for _, ref := range file.PropertyRefs {
 		got = append(got, ref.Name)
-		if ref.Ignored != (ref.Name == "Secret") {
-			t.Errorf("%s ignored = %v", ref.Name, ref.Ignored)
-		}
 	}
 	if want := []string{"Debug Mode", "Host", "Status", "Zones", "Secret"}; !slices.Equal(got, want) {
 		t.Errorf("property refs = %v, want %v", got, want)
@@ -143,7 +137,7 @@ C4:SendToProxy(5001, "X", { [key] = 1 }) -- driverforge:ignore-proxy
 	if file.ProxySends[1].ParamsKnown || !file.ProxySends[2].ParamsKnown || len(file.ProxySends[2].Params) != 0 {
 		t.Errorf("params known = %+v", file.ProxySends[1:3])
 	}
-	if last := file.ProxySends[3]; !last.Ignored || last.ParamsKnown {
+	if last := file.ProxySends[3]; last.ParamsKnown {
 		t.Errorf("last = %+v", last)
 	}
 }

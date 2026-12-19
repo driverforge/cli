@@ -16,6 +16,7 @@ import (
 	"github.com/driverforge/cli/internal/driverforgeapi"
 	"github.com/driverforge/cli/internal/driverforgeconfig"
 	"github.com/driverforge/cli/internal/releaseverify"
+	"github.com/driverforge/cli/pkg/c4z/driverxml"
 )
 
 // initGraph answers the graph queries init makes and counts project creations.
@@ -234,7 +235,7 @@ func TestInitYesCreatesTheProject(t *testing.T) {
 	}
 
 	stdout, _, code := run(t, dir, "init", "--org", "acme", "--create-project", "New Pump", "--platform", "Control4",
-		"--description", "pumps", "--supported-os", "4.3.2,3.4.2", "--proxies", "none", "--versioning", "integer", "--build-configs", "--no-logger", "--yes")
+		"--description", "pumps", "--minimum-os", "3.4.2", "--versioning", "integer", "--build-configs", "--no-logger", "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d\n%s", code, stdout)
 	}
@@ -261,8 +262,9 @@ func TestInitYesCreatesTheProject(t *testing.T) {
 	if err != nil || !got.Initialised() || got.Template == nil || got.Template.Variables["vendor"] != "Acme" {
 		t.Errorf("init did not preserve template provenance: %+v, %v", got, err)
 	}
-	if got != nil && (len(got.SupportedOS) != 2 || got.Proxies == nil || len(got.Proxies) != 0) {
-		t.Errorf("init compatibility = %+v", got.Compatibility)
+	xml, _ := os.ReadFile(filepath.Join(dir, "src", "driver.xml"))
+	if compat, err := driverxml.ReadCompatibility(xml); err != nil || compat.MinimumOS != "3.4.2" {
+		t.Errorf("driver.xml minimum = %+v, %v", compat, err)
 	}
 }
 

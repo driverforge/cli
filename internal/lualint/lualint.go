@@ -6,19 +6,16 @@ package lualint
 import (
 	"bytes"
 	"fmt"
-	"strings"
+	"strconv"
 
-	"github.com/driverforge/cli/internal/initdriver"
 	"github.com/yuin/gopher-lua/ast"
 	"github.com/yuin/gopher-lua/parse"
 )
 
-// Ref is a name used on a line. Ignored is set when the line carries an inline
-// ignore comment for the check that reads it.
+// Ref is a name used on a line.
 type Ref struct {
-	Name    string
-	Line    int
-	Ignored bool
+	Name string
+	Line int
 	// Guarded marks a read that only tests the value: `if X then`, `X or
 	// default`, `not X`, `X == nil` or `type(X)`. Reading an optional global
 	// that way is deliberate.
@@ -40,13 +37,47 @@ type File struct {
 	// ProxySends are C4:SendToProxy calls that name their notification with a
 	// string literal.
 	ProxySends []ProxySend
+	// EventFires are C4:FireEvent and C4:FireEventByID calls with a literal
+	// event name or id. DynamicFires is set when one names its event with
+	// anything else, so which events the driver fires can't be known.
+	EventFires   []EventRef
+	DynamicFires bool
+	// EventAdds are events C4:AddEvent creates at runtime with a literal id
+	// and name. DynamicAdds is set when one is computed.
+	EventAdds   []EventRef
+	DynamicAdds bool
+	// BindingUses are calls that address a binding by a literal id.
+	BindingUses []BindingRef
+	// BindingAdds are bindings C4:AddDynamicBinding and
+	// C4:CreateNetworkConnection create at runtime with a literal id.
+	// DynamicBindings is set when one is computed.
+	BindingAdds     []BindingRef
+	DynamicBindings bool
+}
+
+// EventRef is an event named in a call: by Name, by ID, or both.
+type EventRef struct {
+	Name string
+	ID   int
+	// HasID marks a ref that names its event by id.
+	HasID bool
+	Line  int
+}
+
+// BindingRef is a binding id passed to a call.
+type BindingRef struct {
+	ID   int
+	Call string
+	Line int
 }
 
 // ProxySend is a C4:SendToProxy call with a literal notification name.
 type ProxySend struct {
-	Name    string
-	Line    int
-	Ignored bool
+	Name string
+	Line int
+	// Binding is the literal binding id, when BindingKnown.
+	Binding      int
+	BindingKnown bool
 	// Params are the literal keys of a table constructor passed as the
 	// parameters. ParamsKnown is false when the parameters aren't a table
 	// constructor, or it has a computed or positional entry.
@@ -54,17 +85,17 @@ type ProxySend struct {
 	ParamsKnown bool
 }
 
-const (
-	// IgnoreGlobals on a line skips the undefined-global check there; names
-	// after it narrow the skip to those globals.
-	IgnoreGlobals = "driverforge:ignore-globals"
-	// IgnoreXML on a line skips the driver.xml check there.
-	IgnoreXML = "driverforge:ignore-xml"
-	// IgnoreProxy on a line skips the proxy rule checks there.
-	IgnoreProxy = "driverforge:ignore-proxy"
-)
-
 var propertyCalls = map[string]bool{"UpdateProperty": true, "UpdatePropertyList": true, "SetPropertyAttribs": true}
+
+// bindingCalls address a binding declared in driver.xml's <connections>, or
+// created at runtime, by the id in their first argument.
+var bindingCalls = map[string]bool{
+	"SendToProxy": true, "SendToNetwork": true, "SendToSerial": true, "SendIR": true,
+	"NetConnect": true, "NetDisconnect": true,
+}
+
+// bindingCreators create a binding at runtime, with its id first.
+var bindingCreators = map[string]bool{"AddDynamicBinding": true, "CreateNetworkConnection": true}
 
 // Analyze parses Lua source and walks it with lexical scopes.
 func Analyze(source []byte, filename string) (File, error) {
@@ -73,17 +104,15 @@ func Analyze(source []byte, filename string) (File, error) {
 		return File{}, fmt.Errorf("lualint: parsing Lua: %w", err)
 	}
 	w := walker{
-		comments: initdriver.InlineCommentLines(source),
-		file:     File{GlobalWrites: map[string]bool{}, Mentions: map[string]bool{}},
+		file: File{GlobalWrites: map[string]bool{}, Mentions: map[string]bool{}},
 	}
 	w.block(chunk)
 	return w.file, nil
 }
 
 type walker struct {
-	comments map[int]string
-	scopes   []map[string]bool
-	file     File
+	scopes []map[string]bool
+	file   File
 }
 
 func (w *walker) push(names ...string) {
@@ -241,7 +270,7 @@ func (w *walker) expr(expr ast.Expr, test bool) {
 	case nil:
 	case *ast.IdentExpr:
 		if !w.local(node.Value) {
-			ref := w.ref(node.Value, node.Line(), IgnoreGlobals)
+			ref := Ref{Name: node.Value, Line: node.Line()}
 			ref.Guarded = test
 			w.file.GlobalReads = append(w.file.GlobalReads, ref)
 		}
@@ -249,7 +278,7 @@ func (w *walker) expr(expr ast.Expr, test bool) {
 		w.file.Mentions[node.Value] = true
 	case *ast.AttrGetExpr:
 		if key, ok := node.Key.(*ast.StringExpr); ok && w.isGlobal(node.Object, "Properties") {
-			w.file.PropertyRefs = append(w.file.PropertyRefs, w.ref(key.Value, node.Line(), IgnoreXML))
+			w.file.PropertyRefs = append(w.file.PropertyRefs, Ref{Name: key.Value, Line: node.Line()})
 		}
 		w.expressions([]ast.Expr{node.Object, node.Key})
 	case *ast.TableExpr:
@@ -287,12 +316,14 @@ func (w *walker) expr(expr ast.Expr, test bool) {
 func (w *walker) call(node *ast.FuncCallExpr) {
 	if propertyCalls[node.Method] && w.isGlobal(node.Receiver, "C4") && len(node.Args) > 0 {
 		if name, ok := node.Args[0].(*ast.StringExpr); ok {
-			w.file.PropertyRefs = append(w.file.PropertyRefs, w.ref(name.Value, node.Line(), IgnoreXML))
+			w.file.PropertyRefs = append(w.file.PropertyRefs, Ref{Name: name.Value, Line: node.Line()})
 		}
 	}
+	w.c4Call(node)
 	if node.Method == "SendToProxy" && w.isGlobal(node.Receiver, "C4") && len(node.Args) > 1 {
 		if name, ok := node.Args[1].(*ast.StringExpr); ok {
-			send := ProxySend{Name: name.Value, Line: node.Line(), Ignored: w.ref(name.Value, node.Line(), IgnoreProxy).Ignored}
+			send := ProxySend{Name: name.Value, Line: node.Line()}
+			send.Binding, send.BindingKnown = number(node.Args[0])
 			if len(node.Args) > 2 {
 				send.Params, send.ParamsKnown = tableKeys(node.Args[2])
 			} else {
@@ -315,19 +346,57 @@ func (w *walker) call(node *ast.FuncCallExpr) {
 	w.expressions(node.Args)
 }
 
-func (w *walker) ref(name string, line int, directive string) Ref {
-	fields := strings.Fields(w.comments[line])
-	ignored := len(fields) > 0 && fields[0] == directive
-	// Property names can contain spaces, so only global ignores are narrowed.
-	if ignored && directive == IgnoreGlobals && len(fields) > 1 {
-		ignored = false
-		for _, only := range fields[1:] {
-			if strings.TrimSuffix(only, ",") == name {
-				ignored = true
-			}
+// c4Call records the events and bindings a C4 method call names.
+func (w *walker) c4Call(node *ast.FuncCallExpr) {
+	if node.Method == "" || !w.isGlobal(node.Receiver, "C4") || len(node.Args) == 0 {
+		return
+	}
+	line := node.Line()
+	switch {
+	case node.Method == "FireEvent":
+		if name, ok := node.Args[0].(*ast.StringExpr); ok {
+			w.file.EventFires = append(w.file.EventFires, EventRef{Name: name.Value, Line: line})
+		} else {
+			w.file.DynamicFires = true
+		}
+	case node.Method == "FireEventByID":
+		if id, ok := number(node.Args[0]); ok {
+			w.file.EventFires = append(w.file.EventFires, EventRef{ID: id, HasID: true, Line: line})
+		} else {
+			w.file.DynamicFires = true
+		}
+	case node.Method == "AddEvent":
+		id, idOK := number(node.Args[0])
+		var name *ast.StringExpr
+		if len(node.Args) > 1 {
+			name, _ = node.Args[1].(*ast.StringExpr)
+		}
+		if !idOK || name == nil {
+			w.file.DynamicAdds = true
+			return
+		}
+		w.file.EventAdds = append(w.file.EventAdds, EventRef{Name: name.Value, ID: id, HasID: true, Line: line})
+	case bindingCalls[node.Method]:
+		if id, ok := number(node.Args[0]); ok {
+			w.file.BindingUses = append(w.file.BindingUses, BindingRef{ID: id, Call: node.Method, Line: line})
+		}
+	case bindingCreators[node.Method]:
+		if id, ok := number(node.Args[0]); ok {
+			w.file.BindingAdds = append(w.file.BindingAdds, BindingRef{ID: id, Call: node.Method, Line: line})
+		} else {
+			w.file.DynamicBindings = true
 		}
 	}
-	return Ref{Name: name, Line: line, Ignored: ignored}
+}
+
+// number returns the value of an integer literal.
+func number(expr ast.Expr) (int, bool) {
+	literal, ok := expr.(*ast.NumberExpr)
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(literal.Value)
+	return n, err == nil
 }
 
 // tableKeys returns the string keys of a table constructor, and whether they

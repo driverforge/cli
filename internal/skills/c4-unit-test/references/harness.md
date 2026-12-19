@@ -8,7 +8,7 @@ installed version.
 
 | Call | Does |
 | --- | --- |
-| `Harness.new(options)` | A fresh controller. `osVersion` overrides the OS (default: the oldest `supportedOs`, else 4.3.2); `project` seeds `rooms`, `devices` and project `properties`; `utcOffset` and `startTime` set the clock; `seed` fixes randomness; `methods` exposes only the named C4 methods, to test a driver on a controller without some APIs |
+| `Harness.new(options)` | A fresh controller. `osVersion` overrides the OS (default: driver.xml's `<minimum_os_version>`, else 4.3.2); `project` seeds `rooms`, `devices` and project `properties`; `utcOffset` and `startTime` set the clock; `seed` fixes randomness; `methods` exposes only the named C4 methods, to test a driver on a controller without some APIs |
 | `harness:Load(options)` | Adds a driver and runs init and late init. `driver` and `xml` are paths; `properties` overrides property defaults; `files` seeds files under aliases such as `C4Z` and `SANDBOX` |
 | `harness:Mock("C4:Method", fn, since)` | Replaces one call for this test only. `fn(harness, driver, ...)` returns what the call returns. `since` optionally sets the first OS version the call exists on; by default it's the DriverWorks reference's |
 | `spec/harness_ext.lua` | Loaded by every `Harness.new`. Returns `function(Harness)` that calls `Harness.Mock("C4:Method", fn, since)` for calls Harness lacks |

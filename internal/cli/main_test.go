@@ -2,7 +2,7 @@ package cli
 
 import (
 	"context"
-	"errors"
+	"github.com/driverforge/cli/internal/auth"
 	"os"
 	"testing"
 
@@ -16,14 +16,26 @@ import (
 func TestMain(m *testing.M) {
 	_ = os.Setenv("DRIVERFORGE_AGENT_MODE", "false")
 	_ = os.Unsetenv("DRIVERFORGE_OUTPUT")
-	// validate fetches proxy rules from Driverforge; tests that want them
+	// Nothing a test runs reads or writes the person's own config, such as
+	// the build's show-once hints.
+	home, err := os.MkdirTemp("", "driverforge-cli-test")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("HOME", home)
+	_ = os.Setenv("XDG_CONFIG_HOME", home+"/.config")
+	_ = os.Setenv("XDG_CACHE_HOME", home+"/.cache")
+	_ = os.Setenv("DRIVERFORGE_CREDENTIALS_BACKEND", "file")
+	// The build fetches proxy rules from Driverforge; tests that want them
 	// stub the graph and restore the real fetcher.
 	proxyRulesFetcher = func() proxyrules.Fetcher { return offlineProxyRules{} }
-	os.Exit(m.Run())
+	code := m.Run()
+	_ = os.RemoveAll(home)
+	os.Exit(code)
 }
 
 type offlineProxyRules struct{}
 
-func (offlineProxyRules) ProxyValidationRules(context.Context, string, []string, []string) (driverforgeapi.ProxyValidationRules, error) {
-	return driverforgeapi.ProxyValidationRules{}, errors.New("offline in tests")
+func (offlineProxyRules) ProxyValidationRules(context.Context, string, []string) (driverforgeapi.ProxyValidationRules, error) {
+	return driverforgeapi.ProxyValidationRules{}, auth.ErrNotLoggedIn
 }

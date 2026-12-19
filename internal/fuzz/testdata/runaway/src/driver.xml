@@ -1,0 +1,11 @@
+<devicedata>
+  <name>Pool Pump</name>
+  <version>1</version>
+  <minimum_os_version>3.3.0</minimum_os_version>
+  <config>
+    <script jit="1" file="driver.lua"/>
+    <properties>
+      <property><name>Pump</name><type>STRING</type><readonly>true</readonly><default>Unknown</default></property>
+    </properties>
+  </config>
+</devicedata>

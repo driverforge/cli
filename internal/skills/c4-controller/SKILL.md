@@ -42,7 +42,7 @@ Run these once per session, before the loop.
    in [references/instrumenting.md](references/instrumenting.md).
 
 Use `driverforge run` for an isolated development run. Before shipping, run
-`driverforge validate`.
+`driverforge build --dry-run` and `driverforge fuzz`.
 
 ## 3. Jobs
 

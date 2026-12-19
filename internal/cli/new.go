@@ -117,7 +117,7 @@ func planNew(ctx context.Context, arg string, o newOpts) (newPlan, error) {
 		return newPlan{}, err
 	}
 	p := newPlan{dest: dest, name: filepath.Base(dest)}
-	if p.builtins, err = scaffold.Names(p.name, time.Now()); err != nil {
+	if p.builtins, err = templateBuiltins(p.name, time.Now()); err != nil {
 		return newPlan{}, usage(fmt.Sprintf("%q isn't a usable project name", p.name), "use letters and digits, such as my-new-driver")
 	}
 	if p.src, err = scaffold.ParseSource(o.repo); err != nil {
@@ -301,8 +301,11 @@ func recordTemplate(files []scaffold.File, src scaffold.Source, tmpl scaffold.Te
 	if index >= 0 {
 		original = files[index].Data
 	}
-	data, err := scaffoldConfig(files, original, provenance, tmpl.Manifest, flags)
+	data, minimum, err := scaffoldConfig(files, original, provenance, flags)
 	if err != nil {
+		return nil, err
+	}
+	if err := setRenderedMinimumOS(files, minimum); err != nil {
 		return nil, err
 	}
 	if index >= 0 {
@@ -312,33 +315,41 @@ func recordTemplate(files []scaffold.File, src scaffold.Source, tmpl scaffold.Te
 	return append(files, scaffold.File{Path: configPath, Data: data, Mode: 0o644}), nil
 }
 
-func scaffoldConfig(files []scaffold.File, original []byte, provenance driverforgeconfig.Template, manifest scaffold.Manifest, flags compatibilityFlags) ([]byte, error) {
-	base := driverforgeconfig.Compatibility{SupportedOS: manifest.SupportedOS, Proxies: manifest.Proxies}
-	if original != nil {
-		var existing driverforgeconfig.Compatibility
-		if err := json.Unmarshal(original, &existing); err != nil {
-			return nil, clierr.WithCode(clierr.Wrap(err, "the template's project config is invalid", "check .driverforge/config.json in the template"), codeInvalidConfig)
-		}
-		if existing.SupportedOS != nil {
-			base.SupportedOS = existing.SupportedOS
-		}
-		if existing.Proxies != nil {
-			base.Proxies = existing.Proxies
-		}
+// scaffoldConfig records the template in the new project's config,
+// returning it with the minimum Control4 OS to write to driver.xml.
+func scaffoldConfig(files []scaffold.File, original []byte, provenance driverforgeconfig.Template, flags compatibilityFlags) ([]byte, string, error) {
+	if original != nil && !json.Valid(original) {
+		return nil, "", clierr.WithCode(clierr.User("the template's project config is invalid", "check .driverforge/config.json in the template"), codeInvalidConfig)
 	}
 	authored, err := renderedCompatibility(files)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	compat, err := gatherCompatibility(base, authored, flags, !structured() && ui.Interactive(flagNoTUI))
+	minimum, err := gatherMinimumOS(authored, flags, !structured() && ui.Interactive(flagNoTUI))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	data, err := driverforgeconfig.WithTemplate(original, provenance)
-	if err != nil {
-		return nil, err
+	return data, minimum, err
+}
+
+// setRenderedMinimumOS writes the minimum Control4 OS into the rendered
+// driver.xml.
+func setRenderedMinimumOS(files []scaffold.File, minimum string) error {
+	for _, path := range []string{"src/driver.xml", "driver.xml"} {
+		for i := range files {
+			if files[i].Path != path {
+				continue
+			}
+			updated, _, err := withMinimumOS(files[i].Data, minimum)
+			if err != nil {
+				return err
+			}
+			files[i].Data = updated
+			return nil
+		}
 	}
-	return driverforgeconfig.WithCompatibility(data, compat)
+	return nil
 }
 
 // finishNew runs init in the new project and, once it has applied, shows the

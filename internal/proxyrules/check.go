@@ -2,21 +2,16 @@ package proxyrules
 
 import (
 	"fmt"
-	"strings"
 )
 
 // Finding codes. They are a published contract: add new ones, never rename.
 const (
-	CodeCommandUnhandled         = "proxy_command_unhandled"
-	CodeParamMissing             = "proxy_notification_param_missing"
-	CodeNotificationUndocumented = "proxy_notification_undocumented"
-	CodeParamUndocumented        = "proxy_notification_param_undocumented"
+	CodeCommandUnhandled = "proxy_command_unhandled"
+	CodeParamMissing     = "proxy_notification_param_missing"
 )
 
-// Finding is one result of a check. Issue findings fail validation; the rest
-// are warnings.
+// Finding is one result of a check.
 type Finding struct {
-	Issue   bool
 	Code    string
 	Message string
 	File    string
@@ -67,7 +62,7 @@ func Check(rules []Rules, driver Driver) ([]Finding, []Coverage) {
 			summary.Unhandled = append(summary.Unhandled, command.Name)
 			if command.Required {
 				findings = append(findings, Finding{
-					Issue: true, Code: CodeCommandUnhandled, Name: command.Name, Proxy: proxy.Proxy, URL: command.URL,
+					Code: CodeCommandUnhandled, Name: command.Name, Proxy: proxy.Proxy, URL: command.URL,
 					Message: fmt.Sprintf("the %s proxy sends %s, which no Lua handles in ReceivedFromProxy", proxy.Proxy, command.Name),
 				})
 			}
@@ -89,6 +84,9 @@ func handled(driver Driver, command Message) bool {
 	return false
 }
 
+// checkSend checks a notification against what its guide makes mandatory:
+// its required parameters. A notification no guide documents may be the
+// driver's own, so it isn't a finding, and nor is an extra parameter.
 func checkSend(rules []Rules, send Send) []Finding {
 	var proxy *Rules
 	var documented *Message
@@ -103,46 +101,21 @@ func checkSend(rules []Rules, send Send) []Finding {
 			break
 		}
 	}
-	at := Finding{File: send.File, Line: send.Line, Name: send.Name}
-	if documented == nil {
-		names := make([]string, len(rules))
-		for i, r := range rules {
-			names[i] = r.Proxy
-		}
-		at.Code = CodeNotificationUndocumented
-		at.Message = fmt.Sprintf("%s is not a documented notification of %s", send.Name, strings.Join(names, ", "))
-		return []Finding{at}
-	}
-	at.Proxy, at.URL = proxy.Proxy, documented.URL
-	if !send.ParamsKnown {
+	if documented == nil || !send.ParamsKnown {
 		return nil
 	}
-	var findings []Finding
 	sent := map[string]bool{}
 	for _, key := range send.Params {
 		sent[normalize(key)] = true
 	}
-	known := map[string]bool{}
+	var findings []Finding
 	for _, param := range documented.Params {
-		known[normalize(param.Name)] = true
 		if param.Required && !sent[normalize(param.Name)] {
-			f := at
-			f.Issue, f.Code = true, CodeParamMissing
-			f.Message = fmt.Sprintf("%s is sent without its required parameter %s", send.Name, param.Name)
-			findings = append(findings, f)
-		}
-	}
-	// A notification the guide documents without parameters may still take
-	// some: the guides leave tables out. Only compare against a documented list.
-	if len(documented.Params) == 0 {
-		return findings
-	}
-	for _, key := range send.Params {
-		if !known[normalize(key)] {
-			f := at
-			f.Code = CodeParamUndocumented
-			f.Message = fmt.Sprintf("%s is sent with %s, which its documentation doesn't list", send.Name, key)
-			findings = append(findings, f)
+			findings = append(findings, Finding{
+				Code: CodeParamMissing, File: send.File, Line: send.Line, Name: send.Name,
+				Proxy: proxy.Proxy, URL: documented.URL,
+				Message: fmt.Sprintf("%s is sent without its required parameter %s", send.Name, param.Name),
+			})
 		}
 	}
 	return findings

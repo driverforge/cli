@@ -18,7 +18,7 @@ import (
 
 // Fetcher asks Anvil for the rules. *driverforgeapi.Client satisfies it.
 type Fetcher interface {
-	ProxyValidationRules(ctx context.Context, platform string, proxies, supportedOS []string) (driverforgeapi.ProxyValidationRules, error)
+	ProxyValidationRules(ctx context.Context, platform string, proxies []string) (driverforgeapi.ProxyValidationRules, error)
 }
 
 // Result is the rules for one run.
@@ -26,6 +26,9 @@ type Result struct {
 	Rules   []Rules
 	Unknown []string
 	Cached  bool
+	// Stale means the refresh failed and the rules are an expired cached
+	// copy: older rules check more than none.
+	Stale bool
 }
 
 // ErrUnsupportedFormat means Anvil sent rules this CLI can't read.
@@ -51,29 +54,35 @@ var cacheDir = func() string {
 
 var now = time.Now
 
-func cacheKey(platform string, proxies, supportedOS []string) string {
-	p, o := slices.Clone(proxies), slices.Clone(supportedOS)
+func cacheKey(platform string, proxies []string) string {
+	p := slices.Clone(proxies)
 	slices.Sort(p)
-	slices.Sort(o)
-	sum := sha256.Sum256([]byte(platform + "\x00" + strings.Join(p, ",") + "\x00" + strings.Join(o, ",")))
+	sum := sha256.Sum256([]byte(platform + "\x00" + strings.Join(p, ",")))
 	return hex.EncodeToString(sum[:16]) + ".json"
 }
 
-// Load returns the rules for the proxies and OS releases, from a cached
-// response while it is fresh and otherwise from Anvil.
-func Load(ctx context.Context, fetcher Fetcher, platform string, proxies, supportedOS []string) (Result, error) {
+// Load returns the rules for the proxies, from a cached response while it is
+// fresh and otherwise from Anvil. When Anvil can't be reached, an expired
+// cached response is used rather than none.
+func Load(ctx context.Context, fetcher Fetcher, platform string, proxies []string) (Result, error) {
 	dir := cacheDir()
 	path := ""
 	if dir != "" {
-		path = filepath.Join(dir, cacheKey(platform, proxies, supportedOS))
-		if entry, ok := readCache(path); ok {
+		path = filepath.Join(dir, cacheKey(platform, proxies))
+		if entry, fresh, ok := readCache(path); ok && fresh {
 			result, err := decode(entry.Response)
 			result.Cached = true
 			return result, err
 		}
 	}
-	response, err := fetcher.ProxyValidationRules(ctx, platform, proxies, supportedOS)
+	response, err := fetcher.ProxyValidationRules(ctx, platform, proxies)
 	if err != nil {
+		if entry, _, ok := readCache(path); path != "" && ok {
+			if result, decodeErr := decode(entry.Response); decodeErr == nil {
+				result.Cached, result.Stale = true, true
+				return result, nil
+			}
+		}
 		return Result{}, err
 	}
 	result, err := decode(response)
@@ -86,18 +95,19 @@ func Load(ctx context.Context, fetcher Fetcher, platform string, proxies, suppor
 	return result, nil
 }
 
-func readCache(path string) (cacheEntry, bool) {
+// readCache returns the cached entry at path, if any, and whether it is
+// still fresh.
+func readCache(path string) (entry cacheEntry, fresh, ok bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return cacheEntry{}, false
+		return cacheEntry{}, false, false
 	}
-	var entry cacheEntry
 	if json.Unmarshal(data, &entry) != nil {
-		return cacheEntry{}, false
+		return cacheEntry{}, false, false
 	}
 	age := now().Sub(entry.FetchedAt)
 	maxAge := time.Duration(entry.Response.MaxAgeSeconds) * time.Second
-	return entry, age >= 0 && age < maxAge
+	return entry, age >= 0 && age < maxAge, true
 }
 
 // writeCache is best effort: a run that can't cache still has its rules.

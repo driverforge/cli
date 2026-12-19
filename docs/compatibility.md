@@ -1,33 +1,54 @@
 # Driver compatibility
 
-Declare the Control4 OS releases and proxy types a driver targets in
-`.driverforge/config.json`.
+A driver declares what it works with in `driver.xml`, the only place Control4
+reads it from:
 
-```json
-{
-  "supportedOs": ["3.4.2", "4.3.2"],
-  "proxies": ["light_v2"]
-}
+- **The oldest Control4 OS it runs on**, as `<minimum_os_version>`. It is a
+  floor: the driver claims every release from that one on. Control4 has no way
+  to declare a ceiling.
+- **Its proxy types**, as `<proxies>`.
+
+```xml
+<devicedata>
+  <minimum_os_version>3.3.0</minimum_os_version>
+  <proxies qty="1">
+    <proxy proxybindingid="5001" name="Light">light_v2</proxy>
+  </proxies>
+  ...
+</devicedata>
 ```
 
-`driverforge new` and `driverforge init` collect compatibility when they set up
-a project. Template authors can set both fields in `template.json`. In scripts,
-pass `--supported-os 3.4.2,4.3.2 --proxies light_v2`. Use `--proxies none` or an
-empty array to declare a driver with no proxies.
+`driverforge new` and `driverforge init` ask for the minimum when the template
+or driver doesn't already declare one, and write it to `driver.xml`. In
+scripts, pass `--minimum-os 3.3.0`. Template authors declare both in the
+template's `driver.xml`.
 
-Run `driverforge validate` to compare the configured proxy set with the
-top-level `<proxies>` in `driver.xml` and check Lua API calls. Run
-`driverforge validate os` to check calls alone. Calls requiring a newer release
-are reported with their source locations and documented versions. Protect
+Every `driverforge build` checks the Lua's API calls against the minimum;
+`driverforge build --dry-run` runs the checks without writing an artifact.
+Without a minimum, the OS check is skipped.
+
+The embedded Driverforge SDK makes DriverWorks calls of its own, so the oldest
+OS a driver can run on is the newer of its minimum and the OS the SDK needs.
+When the minimum is older, the OS check warns `minimum_os_below_sdk` once, on
+`driver.xml`, naming the version to raise it to, and checks the driver's own
+calls against the SDK's version. The SDK's calls aren't reported one by one.
+
+Calls requiring a newer release are warned about as `api_requires_newer_os`,
+with their source locations and documented versions. They are warnings, not
+errors: the call fails only on controllers older than it. Protect
 optional APIs with a runtime feature check such as
-`if C4.GetDriverConfigInfoById then`, or add an inline
+`if C4.GetDriverConfigInfoById then`, or add a
 `-- driverforge:ignore-os C4:GetDriverConfigInfoById` comment after verifying
-compatibility on the target controller. Calls whose versions are unknown are
-reported for review. Static analysis covers direct calls with statically
+compatibility on the target controller (see
+[Ignoring findings](checks.md#ignoring-findings)). Calls whose versions are
+unknown are listed together in one `os_version_unknown` warning.
+
+Code listed in `checks.exclude` is read like the SDK: its calls aren't
+reported one by one. If it needs a newer OS than the minimum, the OS check warns
+once, with `minimum_os_below_excluded`. Static analysis covers direct calls with statically
 named C4 members, including bracket notation with a string key.
 
-`driverforge build` packages the oldest configured release in the top-level
-`<minimum_os_version>` element. It warns if the authored value differs. Composer
+`driverforge build` packages `driver.xml` with the minimum as authored. Composer
 refuses to add or update a driver whose minimum is newer than the controller.
 Director can still load it. `driverforge deploy` checks the controller's reported
 OS before uploading and supports `--force` for deliberate testing.
@@ -40,7 +61,7 @@ after initialization. The API accepts top-level XML tags.
 ## DriverWorks API versions
 
 The CLI embeds `pkg/c4api/versions.json` and exports the same JSON with
-`driverforge validate os --api-versions`. Harness and other tooling can consume
+`driverforge api-versions`. Harness and other tooling can consume
 `versions` using keys such as `C4:SendToProxy`. `no_stated_version` lists
 documented host calls whose pages do not state their introduction versions.
 

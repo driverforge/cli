@@ -1,112 +1,82 @@
 package cli
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/driverforge/cli/internal/clierr"
 	"github.com/driverforge/cli/internal/control4os"
-	"github.com/driverforge/cli/internal/driverforgeconfig"
 	"github.com/driverforge/cli/internal/scaffold"
 	"github.com/driverforge/cli/internal/ui"
 	"github.com/driverforge/cli/pkg/c4z/driverxml"
 	"github.com/spf13/pflag"
 )
 
+// What a driver works with is declared in driver.xml, the only place Control4
+// reads it from: the oldest Control4 OS it runs on, as <minimum_os_version>,
+// and its proxies, as <proxies>.
+
 type compatibilityFlags struct {
-	versions string
-	proxies  string
+	minimumOS string
 }
 
 func addCompatibilityFlags(flags *pflag.FlagSet, opts *compatibilityFlags) {
-	flags.StringVar(&opts.versions, "supported-os", "", "comma-separated Control4 OS releases, e.g. 3.4.2,4.3.2")
-	flags.StringVar(&opts.proxies, "proxies", "", "comma-separated driver proxy types, or 'none'")
+	flags.StringVar(&opts.minimumOS, "minimum-os", "", "oldest Control4 OS release the driver runs on, e.g. 3.3.0, written to driver.xml")
 }
 
-func gatherCompatibility(base driverforgeconfig.Compatibility, authored driverxml.Compatibility, flags compatibilityFlags, prompt bool) (driverforgeconfig.Compatibility, error) {
-	versions := base.SupportedOS
-	if versions == nil && authored.MinimumOS != "" {
-		versions = []string{authored.MinimumOS}
-	}
-	if flags.versions != "" {
-		versions = fieldsCSV(flags.versions)
-	} else if prompt && base.SupportedOS == nil {
-		answer, err := ui.PromptOptional("Supported Control4 OS releases", "Enter major.minor.patch releases separated by commas. Leave blank to decide later.", strings.Join(versions, ","))
+// gatherMinimumOS settles the driver's minimum Control4 OS: the flag, then
+// what driver.xml already declares, then a prompt. "" leaves it undeclared.
+func gatherMinimumOS(authored driverxml.Compatibility, flags compatibilityFlags, prompt bool) (string, error) {
+	minimum := authored.MinimumOS
+	if flags.minimumOS != "" {
+		minimum = strings.TrimSpace(flags.minimumOS)
+	} else if prompt && authored.MinimumOS == "" {
+		answer, err := ui.PromptOptional("Minimum Control4 OS", "The oldest Control4 OS release the driver runs on, e.g. 3.3.0. It is written to driver.xml as <minimum_os_version>. Leave blank to decide later.", "")
 		if err != nil {
-			return base, err
+			return "", err
 		}
-		versions = fieldsCSV(answer)
+		minimum = strings.TrimSpace(answer)
 	}
-
-	proxies := base.Proxies
-	if proxies == nil {
-		proxies = authored.Proxies
-	}
-	if flags.proxies != "" {
-		proxies = fieldsCSV(flags.proxies)
-		if flags.proxies == "none" {
-			proxies = []string{}
-		}
-	} else if prompt && base.Proxies == nil {
-		answer, err := ui.PromptOptional("Target Control4 proxy types", "Enter proxy types separated by commas. Leave blank for a driver without proxies.", strings.Join(proxies, ","))
-		if err != nil {
-			return base, err
-		}
-		proxies = fieldsCSV(answer)
-		if proxies == nil {
-			proxies = []string{}
+	if minimum != "" {
+		if _, err := control4os.Parse(minimum); err != nil {
+			return "", clierr.WithCode(clierr.Wrap(err, "invalid minimum Control4 OS", "use --minimum-os with a major.minor.patch release, e.g. 3.3.0"), codeInvalidConfig)
 		}
 	}
-	compat := driverforgeconfig.Compatibility{SupportedOS: versions, Proxies: proxies}
-	if err := validateCompatibility(compat); err != nil {
-		return base, clierr.WithCode(clierr.Wrap(err, "invalid driver compatibility", "use --supported-os with major.minor.patch releases and --proxies with proxy types"), codeInvalidConfig)
-	}
-	return compat, nil
+	return minimum, nil
 }
 
-var proxyName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
-
-func validateCompatibility(compat driverforgeconfig.Compatibility) error {
-	if _, err := control4os.Oldest(compat.SupportedOS); err != nil {
-		return err
-	}
-	for _, proxy := range compat.Proxies {
-		if !proxyName.MatchString(proxy) {
-			return fmt.Errorf("%q isn't a valid proxy type", proxy)
-		}
-	}
-	return nil
-}
-
-func fieldsCSV(value string) []string {
-	if strings.TrimSpace(value) == "" {
-		return nil
-	}
-	items := strings.Split(value, ",")
-	for i := range items {
-		items[i] = strings.TrimSpace(items[i])
-	}
-	return items
-}
-
-func initCompatibility(srcDir string, cfg *driverforgeconfig.Config, flags compatibilityFlags, fresh bool) (driverforgeconfig.Compatibility, error) {
-	var base driverforgeconfig.Compatibility
-	if cfg != nil {
-		base = cfg.Compatibility
-	}
-	xml, err := os.ReadFile(filepath.Join(srcDir, "driver.xml"))
-	if err != nil {
-		return base, err
+// withMinimumOS sets driver.xml's <minimum_os_version>, reporting whether it
+// changed. An empty minimum leaves the file as it is.
+func withMinimumOS(xml []byte, minimum string) ([]byte, bool, error) {
+	if minimum == "" {
+		return xml, false, nil
 	}
 	authored, err := readAuthoredCompatibility(xml)
 	if err != nil {
-		return base, err
+		return nil, false, err
 	}
-	return gatherCompatibility(base, authored, flags, !fresh && !structured() && ui.Interactive(flagNoTUI))
+	if authored.MinimumOS == minimum {
+		return xml, false, nil
+	}
+	updated, err := driverxml.WriteMinimumOS(xml, minimum)
+	if err != nil {
+		return nil, false, clierr.WithCode(clierr.Wrap(err, "couldn't set driver.xml's minimum OS", "check the root devicedata element and XML syntax"), codeInvalidConfig)
+	}
+	return updated, true, nil
+}
+
+func initMinimumOS(srcDir string, flags compatibilityFlags, fresh bool) (string, error) {
+	xml, err := os.ReadFile(filepath.Join(srcDir, "driver.xml"))
+	if err != nil {
+		return "", err
+	}
+	authored, err := readAuthoredCompatibility(xml)
+	if err != nil {
+		return "", err
+	}
+	return gatherMinimumOS(authored, flags, !fresh && !structured() && ui.Interactive(flagNoTUI))
 }
 
 func readAuthoredCompatibility(xml []byte) (driverxml.Compatibility, error) {

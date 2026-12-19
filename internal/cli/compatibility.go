@@ -5,24 +5,12 @@ import (
 
 	"github.com/driverforge/cli/internal/clierr"
 	"github.com/driverforge/cli/internal/control4os"
-	"github.com/driverforge/cli/internal/driverforgeconfig"
 	"github.com/driverforge/cli/pkg/c4z/driverxml"
 )
 
 type deployPolicy struct {
 	refresh bool
 	force   bool
-}
-
-func projectMinimumOS(cfg *driverforgeconfig.Config) (string, error) {
-	if cfg == nil {
-		return "", nil
-	}
-	minimum, err := control4os.Oldest(cfg.SupportedOS)
-	if err != nil {
-		return "", clierr.WithCode(clierr.Wrap(err, "invalid supportedOs in .driverforge/config.json", "use a list of major.minor.patch OS releases"), codeInvalidConfig)
-	}
-	return minimum, nil
 }
 
 func checkDeployMinimumOS(archive, controllerOS string, force bool) error {

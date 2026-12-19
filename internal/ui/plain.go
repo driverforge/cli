@@ -39,10 +39,18 @@ func PlainProgress(w io.Writer, verbose bool) func(c4z.Event) {
 
 // PrintResultPlain writes the final build summary as plain text.
 func PrintResultPlain(w io.Writer, r c4z.Result) {
-	fmt.Fprintf(w, "\n✓ build complete\n")
+	if r.C4zPath == "" {
+		fmt.Fprintf(w, "\n✓ dry run complete: this would build\n")
+	} else {
+		fmt.Fprintf(w, "\n✓ build complete\n")
+	}
 	fmt.Fprintf(w, "  driver    %s\n", r.Name)
 	fmt.Fprintf(w, "  version   %s\n", versionLabel(r))
-	fmt.Fprintf(w, "  artifact  %s\n", r.C4zPath)
+	if r.C4zPath == "" {
+		fmt.Fprintf(w, "  artifact  none (dry run)\n")
+	} else {
+		fmt.Fprintf(w, "  artifact  %s\n", r.C4zPath)
+	}
 	if r.Encrypted {
 		fmt.Fprintf(w, "  encrypted yes\n")
 	}

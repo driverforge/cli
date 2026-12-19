@@ -28,6 +28,7 @@ LDFLAGS := -s -w \
 # doesn't change an installed release's.
 AUTH_PKG     := $(MODULE)/internal/auth
 USERCONFIG_PKG := $(MODULE)/internal/userconfig
+ERRREPORT_PKG := $(MODULE)/internal/errreport
 DRIVERFORGEAPI_PKG := $(MODULE)/internal/driverforgeapi
 TELEMETRY_PKG := $(MODULE)/internal/telemetry
 REMOTE4_PKG  := $(MODULE)/internal/remote4
@@ -40,6 +41,9 @@ DEV_APP_URL   ?= https://dev.driverforge.test
 DEV_CENTRIFUGO_URL ?= ws://localhost:8086/connection/websocket
 DEV_MQTT_URL  ?= tcp://$(DEV_HOST):1883
 DEV_AGENT_PORT ?= 9444
+# Error reports from a dev build go to Sentry only when you give it a DSN
+# (SENTRY_DSN, or DEV_SENTRY_DSN on the command line), tagged "development".
+DEV_SENTRY_DSN ?= $(SENTRY_DSN)
 
 DEV_LDFLAGS := $(LDFLAGS) \
 	-X $(AUTH_PKG).AuthURL=$(DEV_AUTH_URL) \
@@ -48,7 +52,9 @@ DEV_LDFLAGS := $(LDFLAGS) \
 	-X $(TELEMETRY_PKG).CentrifugoURL=$(DEV_CENTRIFUGO_URL) \
 	-X $(REMOTE4_PKG).BrokerURL=$(DEV_MQTT_URL) \
 	-X $(CLI_PKG).agentPort=$(DEV_AGENT_PORT) \
-	-X $(USERCONFIG_PKG).AppDir=driverforge-dev
+	-X $(USERCONFIG_PKG).AppDir=driverforge-dev \
+	-X $(ERRREPORT_PKG).SentryDSN=$(DEV_SENTRY_DSN) \
+	-X $(ERRREPORT_PKG).Environment=development
 
 # Platforms for `make release` (GOOS/GOARCH pairs).
 PLATFORMS := darwin/arm64 darwin/amd64 linux/arm64 linux/amd64

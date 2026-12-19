@@ -15,8 +15,8 @@ type ProxyValidationRules struct {
 	UnknownProxies []string          `json:"unknownProxies"`
 }
 
-const proxyValidationRulesQuery = `query($platform: AutomationPlatform!, $proxies: [String!]!, $supportedOs: [String!]!) {
-  proxyValidationRules(platform: $platform, proxies: $proxies, supportedOs: $supportedOs) {
+const proxyValidationRulesQuery = `query($platform: AutomationPlatform!, $proxies: [String!]!) {
+  proxyValidationRules(platform: $platform, proxies: $proxies) {
     format maxAgeSeconds rules unknownProxies
   }
 }`
@@ -26,13 +26,10 @@ const proxyValidationRulesQuery = `query($platform: AutomationPlatform!, $proxie
 const proxyRulesLimit = 4 << 20
 
 // ProxyValidationRules fetches the proxy validation rules for the given
-// proxies and supported OS releases. The rules are Anvil's, licensed to the
+// proxies. The rules are Anvil's, licensed to the
 // signed-in account.
-func (c *Client) ProxyValidationRules(ctx context.Context, platform string, proxies, supportedOS []string) (ProxyValidationRules, error) {
-	if supportedOS == nil {
-		supportedOS = []string{}
-	}
-	vars := map[string]any{"platform": platform, "proxies": proxies, "supportedOs": supportedOS}
+func (c *Client) ProxyValidationRules(ctx context.Context, platform string, proxies []string) (ProxyValidationRules, error) {
+	vars := map[string]any{"platform": platform, "proxies": proxies}
 	var data struct {
 		Rules ProxyValidationRules `json:"proxyValidationRules"`
 	}

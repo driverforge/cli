@@ -1,17 +1,19 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/driverforge/cli/internal/clierr"
 	"github.com/driverforge/cli/internal/driverforgeconfig"
 	"github.com/driverforge/cli/internal/project"
 	"github.com/driverforge/cli/internal/proxyrules"
+	"github.com/driverforge/cli/internal/ui"
 	"github.com/driverforge/cli/pkg/c4api"
 	"github.com/spf13/cobra"
 )
@@ -26,22 +28,49 @@ type validationIssue struct {
 	Name    string `json:"name,omitempty"`
 	Proxy   string `json:"proxy,omitempty"`
 	URL     string `json:"url,omitempty"`
-	// Seed replays the fuzz session that found the issue.
+	// Calls are the DriverWorks calls a summary covers (os_version_unknown).
+	Calls []string `json:"calls,omitempty"`
+	// Seed replays the fuzz run that found the issue.
 	Seed int64 `json:"seed,omitempty"`
+	// OtherSeeds are the later fuzz runs that found it too.
+	OtherSeeds []int64 `json:"other_seeds,omitempty"`
+	// check is the check that raised it, to group the text output.
+	check string
+	// finding is a fuzz finding without its seed, for the text output,
+	// which lists findings under their run.
+	finding string
 }
 
 type validationOut struct {
-	Valid           bool              `json:"valid"`
-	MinimumOS       string            `json:"minimum_os,omitempty"`
-	RequiredByCalls string            `json:"required_by_calls,omitempty"`
+	Valid           bool   `json:"valid"`
+	MinimumOS       string `json:"minimum_os,omitempty"`
+	RequiredByCalls string `json:"required_by_calls,omitempty"`
+	// SDKMinimumOS is the OS the embedded Driverforge SDK needs, when it is
+	// newer than MinimumOS.
+	SDKMinimumOS string `json:"sdk_minimum_os,omitempty"`
+	// DeclaredProxies are the proxies in driver.xml's <proxies>.
 	DeclaredProxies []string          `json:"declared_proxies"`
-	TargetProxies   []string          `json:"target_proxies"`
 	Issues          []validationIssue `json:"issues"`
 	Warnings        []validationIssue `json:"warnings"`
 	// ProxyRules is how much of each proxy's documented commands the driver
 	// handles, when Anvil's proxy rules were available.
 	ProxyRules []proxyrules.Coverage `json:"proxy_rules,omitempty"`
 	Fuzz       *fuzzOut              `json:"fuzz,omitempty"`
+
+	// checks is what this run was asked to check, for the text summary.
+	checks validationChecks
+	// failed counts each check's issues, for the text summary.
+	failed map[string]int
+}
+
+// tally attributes the issues a check added to it.
+func (r *validationOut) tally(check string, before int) {
+	if n := len(r.Issues) - before; n > 0 {
+		if r.failed == nil {
+			r.failed = map[string]int{}
+		}
+		r.failed[check] += n
+	}
 }
 
 // addIssue records an issue once: checks that share parsed Lua each report a
@@ -52,7 +81,7 @@ func (r *validationOut) addIssue(issue validationIssue) {
 			// Each check's parser words the error differently.
 			return other.Code == issue.Code && other.File == issue.File
 		}
-		return other == issue
+		return reflect.DeepEqual(other, issue)
 	}
 	if !slices.ContainsFunc(r.Issues, same) {
 		r.Issues = append(r.Issues, issue)
@@ -61,71 +90,24 @@ func (r *validationOut) addIssue(issue validationIssue) {
 
 // validationChecks selects which checks a validate run performs.
 type validationChecks struct {
-	proxies, os, xml, globals bool
-	fuzz                      *fuzzOptions
+	proxies, os, xml, names bool
+	fuzz                    *fuzzOptions
+	warningsAsErrors        bool
 }
 
-var allValidationChecks = validationChecks{proxies: true, os: true, xml: true, globals: true}
-
-func newValidateCmd() *cobra.Command {
-	var manifest string
-	var versions bool
-	var fuzz fuzzOptions
-	cmd := &cobra.Command{
-		Use:   "validate",
-		Short: "Validate the driver's proxies, Control4 OS compatibility, driver.xml and globals",
-		Args:  cobra.NoArgs,
+func newAPIVersionsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "api-versions",
+		Short: "Print the DriverWorks API versions the OS check uses, as JSON",
+		Long: `Print the OS version each DriverWorks call was introduced in, as the build's
+OS compatibility check and Harness use them. versions maps calls such as
+C4:SendToProxy to an OS version; no_stated_version lists documented calls
+whose pages give no version.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			checks := allValidationChecks
-			if err := fuzz.check(cmd); err != nil {
-				return err
-			}
-			if fuzz.enabled {
-				checks.fuzz = &fuzz
-			}
-			return validateProject(cmd, manifest, checks)
+			return c4api.WriteVersions(cmd.OutOrStdout())
 		},
 	}
-	fuzz.flags(cmd)
-	cmd.PersistentFlags().StringVar(&manifest, "c4zproj", "", "path to the driver manifest (auto-detected when omitted)")
-	osCmd := &cobra.Command{
-		Use:   "os",
-		Short: "Check Lua calls against the project's supported Control4 OS",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if versions {
-				return c4api.WriteVersions(cmd.OutOrStdout())
-			}
-			return validateProject(cmd, manifest, validationChecks{os: true})
-		},
-	}
-	osCmd.Flags().BoolVar(&versions, "api-versions", false, "write the generated DriverWorks API versions as JSON")
-	xmlCmd := &cobra.Command{
-		Use:   "xml",
-		Short: "Check driver.xml's properties, actions and conditionals against the Lua",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return validateProject(cmd, manifest, validationChecks{xml: true})
-		},
-	}
-	globalsCmd := &cobra.Command{
-		Use:   "globals",
-		Short: "Report reads of globals that no build defines",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return validateProject(cmd, manifest, validationChecks{globals: true})
-		},
-	}
-	proxiesCmd := &cobra.Command{
-		Use:   "proxies",
-		Short: "Check the driver's proxies and the commands and notifications it exchanges with them",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return validateProject(cmd, manifest, validationChecks{proxies: true})
-		},
-	}
-	cmd.AddCommand(osCmd, xmlCmd, globalsCmd, proxiesCmd)
-	return cmd
 }
 
 func validateProject(cmd *cobra.Command, manifest string, checks validationChecks) error {
@@ -140,68 +122,248 @@ func validateProject(cmd *cobra.Command, manifest string, checks validationCheck
 	if cfg == nil {
 		cfg = &driverforgeconfig.Config{}
 	}
-	report := validationOut{
-		Issues: []validationIssue{}, Warnings: []validationIssue{},
-	}
-	var program *luaProgram
-	var rules []proxyrules.Rules
-	lua := func() (*luaProgram, error) {
-		if program != nil {
-			return program, nil
-		}
+	var report validationOut
+	ran := false // every check ran, so there are results to show
+	work := func(ctx context.Context, p ui.Progress) error {
 		var err error
-		program, err = loadLuaProgram(proj, cfg)
-		return program, err
-	}
-	if checks.proxies {
-		if err := validateProxies(proj, cfg.Proxies, &report); err != nil {
-			return err
-		}
-		if cfg.Proxies != nil {
-			program, err := lua()
-			if err != nil {
-				return err
-			}
-			rules = validateProxyRules(cmd.Context(), proxyRulesFetcher(), cfg, program, &report)
-		}
-	}
-	if checks.os {
-		if err := validateOS(proj, cfg, &report); err != nil {
-			return err
-		}
-	}
-	if checks.xml || checks.globals {
-		program, err := lua()
+		report, err = runValidation(ctx, proj, cfg, checks, p)
 		if err != nil {
 			return err
 		}
-		if checks.xml {
-			xmlFile, xml, err := readDriverXML(proj)
-			if err != nil {
-				return err
-			}
-			if err := validateXML(xmlFile, xml, program, &report); err != nil {
-				return err
-			}
+		ran = true
+		p.Step(validationHeadline(report))
+		if failsValidation(report, checks) {
+			return validationErr(report)
 		}
-		if checks.globals {
-			validateGlobals(program, &report)
-		}
+		return nil
 	}
-	if checks.fuzz != nil {
-		if err := runFuzz(cmd, proj, cfg, *checks.fuzz, rules, &report); err != nil {
+
+	// Like build: a live frame for a person (a step per check, a row per
+	// result, details behind tab) and progress lines under structured output.
+	if ui.Interactive(flagNoTUI) || structured() {
+		// Fuzz prints its whole outcome after the frame, so its frame clears.
+		opts := ui.FrameOptions{Step: "Checking the driver…", DetailsOpen: flagVerbose, CollapseOnFailure: true,
+			Ephemeral: checks.fuzz != nil}
+		if _, err := runFrame(cmd.Context(), textOut(cmd), opts, work); err != nil {
+			if ran && !structured() {
+				renderValidationResults(textOut(cmd), report)
+			}
 			return err
 		}
+		return emit(cmd, report, func(out io.Writer) error {
+			renderValidationResults(out, report)
+			return nil
+		})
 	}
-	report.Valid = len(report.Issues) == 0
-	if !report.Valid {
-		return validationFailure(cmd, report)
+	// In a pipe, the same result with a card in place of the frame.
+	report, err = runValidation(cmd.Context(), proj, cfg, checks, nopProgress{})
+	if err != nil {
+		return err
+	}
+	if failsValidation(report, checks) {
+		renderValidation(textOut(cmd), report)
+		return validationErr(report)
 	}
 	return emit(cmd, report, func(out io.Writer) error {
 		renderValidation(out, report)
 		return nil
 	})
 }
+
+// failsValidation reports whether a run fails: on any error, and with
+// --warnings-as-errors on any finding warning.
+func failsValidation(report validationOut, checks validationChecks) bool {
+	return !report.Valid || checks.warningsAsErrors && len(findingWarnings(report)) > 0
+}
+
+// runValidation runs the requested checks in turn, reporting each one's start
+// and result through p.
+func runValidation(ctx context.Context, proj project.Project, cfg *driverforgeconfig.Config, checks validationChecks, p ui.Progress) (validationOut, error) {
+	v := &validationRun{
+		ctx: ctx, proj: proj, cfg: cfg, p: p,
+		report: validationOut{Issues: []validationIssue{}, Warnings: []validationIssue{}, checks: checks},
+	}
+	steps := []struct {
+		on  bool
+		run func() error
+	}{
+		{checks.proxies, v.proxies},
+		{checks.os, v.os},
+		{checks.xml, v.xml},
+		{checks.names, v.names},
+		{checks.fuzz != nil, v.fuzz},
+	}
+	for _, step := range steps {
+		if !step.on {
+			continue
+		}
+		if err := step.run(); err != nil {
+			return v.report, err
+		}
+	}
+	v.report.Valid = len(v.report.Issues) == 0
+	return v.report, nil
+}
+
+// validationRun is one run of the checks: what they share, such as the
+// driver's Lua, loaded once, and the proxy rules fuzzing reuses.
+type validationRun struct {
+	ctx     context.Context
+	proj    project.Project
+	cfg     *driverforgeconfig.Config
+	p       ui.Progress
+	report  validationOut
+	program *luaProgram
+	rules   []proxyrules.Rules
+}
+
+func (v *validationRun) lua() (*luaProgram, error) {
+	if v.program != nil {
+		return v.program, nil
+	}
+	var err error
+	v.program, err = loadLuaProgram(v.proj, v.cfg)
+	return v.program, err
+}
+
+func (v *validationRun) proxies() error {
+	check := v.report.start(v.p, checkProxies, "Checking proxies…")
+	if err := validateProxies(v.proj, &v.report); err != nil {
+		return err
+	}
+	detail := "driver.xml declares none"
+	if len(v.report.DeclaredProxies) > 0 {
+		program, err := v.lua()
+		if err != nil {
+			return err
+		}
+		v.rules, err = validateProxyRules(v.ctx, proxyRulesFetcher(), v.cfg, program, &v.report)
+		if err != nil {
+			return err
+		}
+		detail = declaredProxiesDetail(v.report)
+	}
+	check.finish(detail)
+	return nil
+}
+
+func (v *validationRun) os() error {
+	check := v.report.start(v.p, checkOS, "Checking OS compatibility…")
+	if err := validateOS(v.proj, v.cfg, &v.report); err != nil {
+		return err
+	}
+	detail := ""
+	if v.report.MinimumOS != "" {
+		detail = fmt.Sprintf("OS %s and later", v.report.MinimumOS)
+	}
+	check.finish(detail)
+	return nil
+}
+
+func (v *validationRun) xml() error {
+	program, err := v.lua()
+	if err != nil {
+		return err
+	}
+	check := v.report.start(v.p, checkXML, "Checking driver.xml…")
+	xmlFile, xml, err := readDriverXML(v.proj)
+	if err != nil {
+		return err
+	}
+	if err := validateXML(xmlFile, xml, program, &v.report); err != nil {
+		return err
+	}
+	check.finish("")
+	return nil
+}
+
+func (v *validationRun) names() error {
+	program, err := v.lua()
+	if err != nil {
+		return err
+	}
+	check := v.report.start(v.p, checkNames, "Checking names…")
+	validateNames(program, &v.report)
+	check.finish("")
+	return nil
+}
+
+func (v *validationRun) fuzz() error {
+	if !v.report.checks.proxies {
+		// Fuzzing sends the commands the proxies' rules document.
+		if err := validateProxies(v.proj, &v.report); err != nil {
+			return err
+		}
+		var err error
+		if v.rules, err = loadProxyRules(v.ctx, proxyRulesFetcher(), &v.report); err != nil {
+			return err
+		}
+	}
+	check := v.report.start(v.p, checkFuzz, "Fuzzing the driver…")
+	if err := runFuzz(v.ctx, v.proj, v.cfg, *v.report.checks.fuzz, v.rules, v.p, &v.report); err != nil {
+		return err
+	}
+	check.finish(fuzzDetail(v.report.Fuzz))
+	return nil
+}
+
+// runningCheck is one check in progress: where its issues and warnings start
+// in the report, so finish can tell what it found.
+type runningCheck struct {
+	p                ui.Progress
+	report           *validationOut
+	name             string
+	issues, warnings int
+}
+
+func (r *validationOut) start(p ui.Progress, name, step string) runningCheck {
+	p.Step(step)
+	return runningCheck{p: p, report: r, name: name, issues: len(r.Issues), warnings: len(r.Warnings)}
+}
+
+// finish records the check's outcome: a frame row, a status line in the
+// details log, and a skip as a warning, which turns the frame amber. Its
+// problems and advisories are reported after the frame, so each is tagged
+// with the check.
+func (c runningCheck) finish(detail string) {
+	c.report.tally(c.name, c.issues)
+	for i := c.issues; i < len(c.report.Issues); i++ {
+		c.report.Issues[i].check = c.name
+	}
+	for i := c.warnings; i < len(c.report.Warnings); i++ {
+		c.report.Warnings[i].check = c.name
+	}
+	status := func(word string) string {
+		return fmt.Sprintf("%-*s  [%s]", len(checkOS), c.name, word)
+	}
+	for _, warning := range c.report.Warnings[c.warnings:] {
+		if skip, ok := skippedChecks[warning.Code]; ok {
+			c.p.Row(checkLink(c.name), "– skipped · "+skip.reason)
+			c.p.Warnf("%s", status("SKIP"))
+			return
+		}
+	}
+	issues := len(c.report.Issues) - c.issues
+	switch {
+	case issues > 0:
+		c.p.Row(checkLink(c.name), "✗ "+failedDetail(*c.report, c.name, issues))
+		c.p.Logf("%s", status("FAIL"))
+	case detail != "":
+		c.p.Row(checkLink(c.name), "✓ passed · "+detail)
+		c.p.Logf("%s", status("PASS"))
+	default:
+		c.p.Row(checkLink(c.name), "✓ passed")
+		c.p.Logf("%s", status("PASS"))
+	}
+}
+
+// nopProgress discards progress, for a run without a frame.
+type nopProgress struct{}
+
+func (nopProgress) Step(string)          {}
+func (nopProgress) Logf(string, ...any)  {}
+func (nopProgress) Warnf(string, ...any) {}
+func (nopProgress) Row(string, string)   {}
 
 // readDriverXML returns driver.xml's project-relative path and contents.
 func readDriverXML(proj project.Project) (string, []byte, error) {
@@ -217,11 +379,10 @@ func readDriverXML(proj project.Project) (string, []byte, error) {
 	return filepath.ToSlash(relative), xml, nil
 }
 
-func validateProxies(proj project.Project, targets []string, report *validationOut) error {
-	if err := validateCompatibility(driverforgeconfig.Compatibility{Proxies: targets}); err != nil {
-		return clierr.WithCode(clierr.Wrap(err, "invalid project proxies", "check proxies in .driverforge/config.json"), codeInvalidConfig)
-	}
-	file, xml, err := readDriverXML(proj)
+// validateProxies reads the proxies driver.xml declares, which the proxy
+// rules are then checked against.
+func validateProxies(proj project.Project, report *validationOut) error {
+	_, xml, err := readDriverXML(proj)
 	if err != nil {
 		return err
 	}
@@ -230,83 +391,52 @@ func validateProxies(proj project.Project, targets []string, report *validationO
 		return err
 	}
 	report.DeclaredProxies = authored.Proxies
-	report.TargetProxies = proxySet(targets)
-	if targets == nil {
-		report.Warnings = append(report.Warnings, validationIssue{
-			Code: "proxies_undeclared", Message: "set proxies in .driverforge/config.json to check the driver's proxy types",
-		})
-		return nil
-	}
-	report.Issues = append(report.Issues, proxyDifferences(file, report.TargetProxies, authored.Proxies)...)
 	return nil
 }
 
-func proxySet(proxies []string) []string {
-	set := slices.Clone(proxies)
-	slices.Sort(set)
-	return slices.Compact(set)
-}
-
-func proxyDifferences(file string, targets, declared []string) []validationIssue {
-	var issues []validationIssue
-	for _, target := range targets {
-		if !slices.Contains(declared, target) {
-			issues = append(issues, validationIssue{Code: "proxy_missing", Message: fmt.Sprintf("configured proxy %q is absent from driver.xml", target), File: file})
-		}
-	}
-	for _, proxy := range declared {
-		if !slices.Contains(targets, proxy) {
-			issues = append(issues, validationIssue{Code: "proxy_unconfigured", Message: fmt.Sprintf("driver.xml declares proxy %q which is absent from project config", proxy), File: file})
-		}
-	}
-	return issues
-}
-
-func validationFailure(cmd *cobra.Command, report validationOut) error {
+func validationErr(report validationOut) error {
+	failure := newCmdErr(codeValidationFailed, "Driver checks failed", "").with("validation", report)
 	if !structured() {
-		renderValidation(textOut(cmd), report)
+		// The red frame or card has said so already; only the status is left.
+		return silentExit(failure.exit())
 	}
-	return newCmdErr(codeValidationFailed, "driver checks failed", "fix the reported files, or correct driver.xml or .driverforge/config.json where they declare the wrong thing").
-		with("validation", report).asUserError()
+	return failure.asUserError()
 }
 
-func renderValidation(out io.Writer, report validationOut) {
-	for _, issue := range report.Issues {
-		fmt.Fprintln(out, "✗ "+validationMessage(issue))
-	}
-	for _, warning := range report.Warnings {
-		fmt.Fprintln(out, "⚠ "+validationMessage(warning))
-	}
-	if fuzz := report.Fuzz; fuzz != nil {
-		fmt.Fprintf(out, "Fuzzed %d session(s) of %d steps", fuzz.Sessions, fuzz.Steps)
-		if len(fuzz.FailedSeeds) > 0 {
-			fmt.Fprintf(out, "; %d failed. Replay one with: driverforge validate --fuzz --seed %d", len(fuzz.FailedSeeds), fuzz.FailedSeeds[0])
-		}
-		fmt.Fprintln(out)
-		if fuzz.Trace != nil {
-			fmt.Fprintf(out, "Steps of seed %d:\n", fuzz.Trace.Seed)
-			for _, step := range fuzz.Trace.Steps {
-				fmt.Fprintln(out, "  "+step)
-			}
-		}
-	}
-	if report.Valid {
-		fmt.Fprintln(out, "✓ Driver checks passed")
-	}
+// The checks a validate run reports on, by their names in the text output.
+const (
+	checkProxies = "proxies"
+	checkOS      = "OS compatibility"
+	checkXML     = "driver.xml"
+	checkNames   = "names"
+	checkFuzz    = "fuzz"
+)
+
+// skippedChecks are the warnings that mean a check could not run: the check,
+// why, and what to declare so it runs.
+var skippedChecks = map[string]struct{ check, reason, enable string }{
+	"proxy_rules_unavailable": {
+		check:  checkProxies,
+		reason: "proxy rules unavailable",
+	},
+	"supported_os_undeclared": {
+		check:  checkOS,
+		reason: "no minimum Control4 OS declared",
+		enable: "To check DriverWorks calls against the oldest Control4 OS the driver runs on, set " +
+			"<minimum_os_version>3.3.0</minimum_os_version> in driver.xml.",
+	},
 }
 
-func validationMessage(issue validationIssue) string {
-	parts := make([]string, 0, 3)
-	if issue.File != "" {
-		parts = append(parts, issue.File)
-		if issue.Line != 0 {
-			parts[0] += fmt.Sprintf(":%d", issue.Line)
-		}
-	}
-	parts = append(parts, issue.Message)
-	message := strings.Join(parts, ": ")
-	if issue.URL != "" {
-		message += " (" + issue.URL + ")"
-	}
-	return message
+// checksDocs is the driver checks page, with a section explaining each
+// check. Published: like a command's slug, it is minted in the link
+// shortener and never retired.
+const checksDocs = docsBaseURL + "/" + commandSlugPrefix + "checks"
+
+// checkAnchors are each check's section on checksDocs. Published: the CLI
+// links to them, so the docs keep these anchors.
+var checkAnchors = map[string]string{
+	checkProxies: "proxies",
+	checkOS:      "os-compatibility",
+	checkXML:     "driverxml",
+	checkNames:   "names",
 }

@@ -29,16 +29,16 @@ const dashboardURL = "https://go.driverforge.com/app"
 // logger/entry wiring. These are gathered together, reviewed together and written
 // together, so they travel as one value rather than as a parameter list.
 type driverPlan struct {
-	compatibility driverforgeconfig.Compatibility
-	bundle        []byte
-	version       string
-	buildTargets  bool
-	targets       []string
-	logger        string
-	sdkDir        string
-	entryRel      string
-	scheme        string
-	config        *driverforgeconfig.Config
+	minimumOS    string // written to driver.xml's <minimum_os_version>
+	bundle       []byte
+	version      string
+	buildTargets bool
+	targets      []string
+	logger       string
+	sdkDir       string
+	entryRel     string
+	scheme       string
+	config       *driverforgeconfig.Config
 }
 
 // initPreflight rejects, before any prompting, the conditions that make
@@ -326,7 +326,7 @@ func runInit(ctx context.Context, out io.Writer, projectDir string, o initOpts) 
 		return alreadySetUpOut(doc, cfg), nil
 	}
 
-	compat, err := initCompatibility(proj.SrcDir, cfg, o.compatibility, o.fresh)
+	minimumOS, err := initMinimumOS(proj.SrcDir, o.compatibility, o.fresh)
 	if err != nil {
 		return doc, err
 	}
@@ -338,7 +338,7 @@ func runInit(ctx context.Context, out io.Writer, projectDir string, o initOpts) 
 		return doc, err
 	}
 	g.dp.config = cfg
-	g.dp.compatibility = compat
+	g.dp.minimumOS = minimumOS
 	doc.Org = initOrgOut{Slug: g.org.Slug, Name: g.org.Name}
 	doc.setProject(g.pp, nil)
 	doc.SDKVersion, doc.Versioning, doc.Logger = g.dp.version, g.dp.scheme, g.dp.logger

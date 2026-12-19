@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/driverforge/cli/internal/driverforgeconfig"
+	"github.com/driverforge/cli/pkg/c4z/driverxml"
 )
 
 func serveTemplates(t *testing.T, entries map[string]string) {
@@ -38,13 +39,14 @@ func serveTemplates(t *testing.T, entries map[string]string) {
 
 func TestNewNoInit(t *testing.T) {
 	serveTemplates(t, map[string]string{
-		"r-main/driver/template.json":     `{"supportedOs":["3.4.2"],"proxies":["light_v2"],"variables":{"vendor":{"default":"Acme"}}}`,
+		"r-main/driver/template.json":     `{"variables":{"vendor":{"default":"Acme"}}}`,
+		"r-main/driver/src/driver.xml":    "<devicedata><name>${title}</name></devicedata>",
 		"r-main/driver/src/${id}.c4zproj": "proj ${title}",
 		"r-main/driver/src/driver.lua":    "-- ${name} by ${vendor}",
 	})
 	t.Chdir(t.TempDir())
 	var out bytes.Buffer
-	doc, err := runNew(t.Context(), &out, "my-pool-pump", newOpts{repo: "o/r", noInit: true, set: map[string]string{"vendor": "Zed"}})
+	doc, err := runNew(t.Context(), &out, "my-pool-pump", newOpts{repo: "o/r", noInit: true, set: map[string]string{"vendor": "Zed"}, compatibility: compatibilityFlags{minimumOS: "3.4.2"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,18 +57,16 @@ func TestNewNoInit(t *testing.T) {
 	if _, err := os.Stat(filepath.Join("my-pool-pump", "src", "my_pool_pump.c4zproj")); err != nil {
 		t.Error(err)
 	}
-	if doc.Init != nil || len(doc.Files) != 3 {
+	if doc.Init != nil || len(doc.Files) != 4 {
 		t.Errorf("doc = %+v", doc)
 	}
 	cfg, err := driverforgeconfig.Load("my-pool-pump")
 	if err != nil || cfg == nil || cfg.Template == nil {
 		t.Fatalf("config = %+v, %v", cfg, err)
 	}
-	if len(cfg.SupportedOS) != 1 || cfg.SupportedOS[0] != "3.4.2" {
-		t.Errorf("scaffold supported OS = %v", cfg.SupportedOS)
-	}
-	if len(cfg.Proxies) != 1 || cfg.Proxies[0] != "light_v2" {
-		t.Errorf("scaffold proxies = %v", cfg.Proxies)
+	xml, _ := os.ReadFile(filepath.Join("my-pool-pump", "src", "driver.xml"))
+	if compat, err := driverxml.ReadCompatibility(xml); err != nil || compat.MinimumOS != "3.4.2" {
+		t.Errorf("scaffold driver.xml minimum = %+v, %v", compat, err)
 	}
 	provenance := cfg.Template
 	if cfg.Initialised() || provenance.Source != "o/r" || provenance.Name != "driver" {

@@ -36,8 +36,9 @@ func TestRenderCrashPlainNonTTY(t *testing.T) {
 	if !strings.HasPrefix(out, "error: ") {
 		t.Errorf("expected plain 'error:' prefix, got %q", out)
 	}
-	if !strings.Contains(out, "graph api: HTTP 404") {
-		t.Errorf("message missing: %q", out)
+	// The error is internal detail: it is never shown.
+	if strings.Contains(out, "graph api") {
+		t.Errorf("crash shows internal detail: %q", out)
 	}
 	if strings.Contains(out, "\x1b[") {
 		t.Errorf("non-TTY output must not contain ANSI: %q", out)

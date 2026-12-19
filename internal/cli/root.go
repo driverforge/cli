@@ -162,7 +162,7 @@ keeps text output.`,
 	root.SetVersionTemplate(buildinfo.String() + "\n")
 	root.AddCommand(newBuildCmd(), newNewCmd(), newTemplateCmd(), newInitCmd(), newPublishCmd(), newDeployCmd(), newSyncCmd(), newRunCmd(), newVersionCmd())
 	root.AddCommand(newLoginCmd(), newLogoutCmd(), newWhoamiCmd(), newOrgCmd(), newDeviceCmd())
-	root.AddCommand(newUpgradeCmd(), newDoctorCmd(), newSkillsCmd(), newValidateCmd())
+	root.AddCommand(newUpgradeCmd(), newDoctorCmd(), newSkillsCmd(), newFuzzCmd(), newHarnessCmd(), newAPIVersionsCmd())
 	root.AddCommand(newLogsCmd(), newErrorsCmd(), newEventsCmd(), newGetCmd())
 	installUsageErrors(root) // make unknown command/flag/arg errors friendly
 	installStructuredHelp(root)

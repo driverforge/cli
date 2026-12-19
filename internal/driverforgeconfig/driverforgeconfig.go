@@ -7,7 +7,6 @@ package driverforgeconfig
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -33,14 +32,7 @@ type Project struct {
 // Config is the on-disk .driverforge/config.json document. It records org/project by
 // slug — UUIDs are an internal graph detail the CLI resolves on demand, so they
 // aren't persisted here.
-// Compatibility describes which Controller OS releases and proxies the driver targets.
-type Compatibility struct {
-	SupportedOS []string `json:"supportedOs,omitempty"`
-	Proxies     []string `json:"proxies,omitzero"`
-}
-
 type Config struct {
-	Compatibility
 	Template     *Template `json:"template,omitempty"`
 	Schema       int       `json:"schema"`
 	Org          string    `json:"org"` // organization slug
@@ -59,6 +51,17 @@ type Config struct {
 	// config.<name>.lua files alone, an entry here with no matching file is
 	// inert, and flags always override (flag > config > authored source).
 	Configurations map[string]Configuration `json:"configurations,omitempty"`
+	// Checks tunes the driver checks every build runs.
+	Checks *Checks `json:"checks,omitempty"`
+}
+
+// Checks tunes the driver checks every build runs.
+type Checks struct {
+	// Exclude are paths relative to the project root, with * and ** globs,
+	// whose Lua the checks read but don't report findings in: vendored or
+	// generated code the project doesn't own. A directory excludes
+	// everything under it.
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 // Template records the source and inputs used to render a project.
@@ -142,32 +145,6 @@ func WithTemplate(data []byte, template Template) ([]byte, error) {
 	b, err := json.MarshalIndent(fields, "", "  ")
 	if err != nil {
 		return nil, err
-	}
-	return append(b, '\n'), nil
-}
-
-// WithCompatibility updates the compatibility declarations in a config.
-func WithCompatibility(data []byte, compatibility Compatibility) ([]byte, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return nil, fmt.Errorf("project config: reading compatibility: %w", err)
-	}
-	for _, field := range []struct {
-		key    string
-		values []string
-	}{{"supportedOs", compatibility.SupportedOS}, {"proxies", compatibility.Proxies}} {
-		if field.values == nil {
-			continue
-		}
-		raw, err := json.Marshal(field.values)
-		if err != nil {
-			return nil, fmt.Errorf("project config: recording %s: %w", field.key, err)
-		}
-		fields[field.key] = raw
-	}
-	b, err := json.MarshalIndent(fields, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("project config: encoding compatibility: %w", err)
 	}
 	return append(b, '\n'), nil
 }

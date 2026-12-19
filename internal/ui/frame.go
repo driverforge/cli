@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"image/color"
 	"strings"
 	"time"
@@ -71,12 +72,16 @@ type FrameModel struct {
 	rows    [][2]string
 	log     []frameLogEntry
 	details bool
-	warned  bool
-	outcome frameOutcome
-	done    bool
-	settle  probeSettle // defers the quit until the terminal's probe replies land
-	err     error
-	spinner spinner.Model
+	// collapsed keeps the log closed on failure (CollapseOnFailure).
+	collapsed bool
+	// ephemeral clears the frame when the work ends (Ephemeral).
+	ephemeral bool
+	warned    bool
+	outcome   frameOutcome
+	done      bool
+	settle    probeSettle // defers the quit until the terminal's probe replies land
+	err       error
+	spinner   spinner.Model
 }
 
 // NewFrameModel creates a run-frame model with the given initial step label.
@@ -117,7 +122,7 @@ func (m *FrameModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.outcome = frameFail
 			// Reveal the chronology so the failing run's context is right there
 			// in scrollback, above the red frame and the error card.
-			m.details = true
+			m.details = m.details || !m.collapsed
 		case m.warned:
 			m.outcome = frameWarn
 		default:
@@ -158,6 +163,9 @@ func (m *FrameModel) upsertRow(key, val string) {
 }
 
 func (m *FrameModel) View() tea.View {
+	if m.done && m.ephemeral && !m.details && !errors.Is(m.err, tea.ErrInterrupted) {
+		return tea.NewView("")
+	}
 	var b strings.Builder
 	if m.details && len(m.log) > 0 {
 		b.WriteString(m.renderLog() + "\n\n")
@@ -206,15 +214,15 @@ func (m *FrameModel) frameRows() []string {
 	if len(m.rows) == 0 {
 		return rows
 	}
+	// Keys may carry a hyperlink (Link), so pad by display width, not bytes.
 	keyWidth := 0
 	for _, kv := range m.rows {
-		if len(kv[0]) > keyWidth {
-			keyWidth = len(kv[0])
-		}
+		keyWidth = max(keyWidth, ansi.StringWidth(kv[0]))
 	}
 	rows = append(rows, "")
 	for _, kv := range m.rows {
-		row := keyStyle.Render(fmt.Sprintf("%-*s ", keyWidth, kv[0])) + valStyle.Render(kv[1])
+		pad := strings.Repeat(" ", keyWidth-ansi.StringWidth(kv[0])+1)
+		row := keyStyle.Render(kv[0]) + pad + valStyle.Render(kv[1])
 		rows = append(rows, lipgloss.NewStyle().Width(width).Render(row))
 	}
 	return rows
@@ -253,6 +261,13 @@ func (m *FrameModel) Err() error { return m.err }
 type FrameOptions struct {
 	Step        string // initial current-step label, e.g. "Building test…"
 	DetailsOpen bool   // start with the log expanded (--verbose)
+	// CollapseOnFailure leaves the log closed when the work fails, for a
+	// command that reports its failures itself after the frame.
+	CollapseOnFailure bool
+	// Ephemeral clears the frame when the work ends, for a command that
+	// prints its whole outcome after it. A cancelled run, or one with the log
+	// open, keeps it.
+	Ephemeral bool
 }
 
 // Progress is what work run under a frame reports through: the current step,
@@ -293,6 +308,8 @@ func (f *Frame) Row(key, val string) { f.p.Send(frameRowMsg{key: key, val: val})
 // render.
 func RunFrame(ctx context.Context, opts FrameOptions, work func(ctx context.Context, f *Frame) error) error {
 	m := NewFrameModel(opts.Step, opts.DetailsOpen)
+	m.collapsed = opts.CollapseOnFailure
+	m.ephemeral = opts.Ephemeral
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	p := tea.NewProgram(m, tea.WithContext(ctx))

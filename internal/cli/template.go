@@ -32,7 +32,7 @@ func newTemplateCmd() *cobra.Command {
 			if name == "" {
 				name = filepath.Base(dir)
 			}
-			builtins, err := scaffold.Names(name, time.Now())
+			builtins, err := templateBuiltins(name, time.Now())
 			if err != nil {
 				return clierr.WithCode(clierr.Wrap(err, "invalid template project name", "pass a name containing letters or digits with --name"), codeUsage)
 			}
