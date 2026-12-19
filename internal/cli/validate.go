@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -14,7 +15,6 @@ import (
 	"github.com/driverforge/cli/internal/project"
 	"github.com/driverforge/cli/internal/proxyrules"
 	"github.com/driverforge/cli/internal/ui"
-	"github.com/driverforge/cli/pkg/c4api"
 	"github.com/spf13/cobra"
 )
 
@@ -102,10 +102,26 @@ func newAPIVersionsCmd() *cobra.Command {
 		Long: `Print the OS version each DriverWorks call was introduced in, as the build's
 OS compatibility check and Harness use them. versions maps calls such as
 C4:SendToProxy to an OS version; no_stated_version lists documented calls
-whose pages give no version.`,
+whose pages give no version.
+
+The table comes from the Control4 definitions the project pins in
+.driverforge/config.json, or the latest outside a project. Offline with none
+cached, it's the table built into this CLI.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return c4api.WriteVersions(cmd.OutOrStdout())
+			var cfg *driverforgeconfig.Config
+			if proj, err := project.Locate(flagProjectDir); err == nil {
+				if cfg, err = driverforgeconfig.Load(proj.Dir); err != nil {
+					return err
+				}
+			}
+			versions, err := newRunDefinitions(cfg).apiVersions(cmd.Context())
+			if err != nil {
+				return err
+			}
+			encoder := json.NewEncoder(cmd.OutOrStdout())
+			encoder.SetIndent("", "  ")
+			return encoder.Encode(versions)
 		},
 	}
 }
@@ -180,7 +196,7 @@ func failsValidation(report validationOut, checks validationChecks) bool {
 // and result through p.
 func runValidation(ctx context.Context, proj project.Project, cfg *driverforgeconfig.Config, checks validationChecks, p ui.Progress) (validationOut, error) {
 	v := &validationRun{
-		ctx: ctx, proj: proj, cfg: cfg, p: p,
+		ctx: ctx, proj: proj, cfg: cfg, p: p, defs: newRunDefinitions(cfg),
 		report: validationOut{Issues: []validationIssue{}, Warnings: []validationIssue{}, checks: checks},
 	}
 	steps := []struct {
@@ -212,6 +228,7 @@ type validationRun struct {
 	proj    project.Project
 	cfg     *driverforgeconfig.Config
 	p       ui.Progress
+	defs    *runDefinitions
 	report  validationOut
 	program *luaProgram
 	rules   []proxyrules.Rules
@@ -237,7 +254,7 @@ func (v *validationRun) proxies() error {
 		if err != nil {
 			return err
 		}
-		v.rules, err = validateProxyRules(v.ctx, proxyRulesFetcher(), v.cfg, program, &v.report)
+		v.rules, err = validateProxyRules(v.ctx, v.defs, v.cfg, program, &v.report)
 		if err != nil {
 			return err
 		}
@@ -249,7 +266,11 @@ func (v *validationRun) proxies() error {
 
 func (v *validationRun) os() error {
 	check := v.report.start(v.p, checkOS, "Checking OS compatibility…")
-	if err := validateOS(v.proj, v.cfg, &v.report); err != nil {
+	versions, err := v.defs.apiVersions(v.ctx)
+	if err != nil {
+		return err
+	}
+	if err := validateOS(v.proj, v.cfg, versions, &v.report); err != nil {
 		return err
 	}
 	detail := ""
@@ -294,10 +315,7 @@ func (v *validationRun) fuzz() error {
 		if err := validateProxies(v.proj, &v.report); err != nil {
 			return err
 		}
-		var err error
-		if v.rules, err = loadProxyRules(v.ctx, proxyRulesFetcher(), &v.report); err != nil {
-			return err
-		}
+		v.rules = loadProxyRules(v.ctx, v.defs, &v.report)
 	}
 	check := v.report.start(v.p, checkFuzz, "Fuzzing the driver…")
 	if err := runFuzz(v.ctx, v.proj, v.cfg, *v.report.checks.fuzz, v.rules, v.p, &v.report); err != nil {

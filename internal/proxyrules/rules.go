@@ -1,16 +1,12 @@
-// Package proxyrules checks a driver against the proxy validation rules Anvil
-// serves: the commands each proxy sends it and the notifications it sends
-// back. The engine is part of the CLI; the rules are fetched per run and
-// belong to Anvil.
+// Package proxyrules checks a driver against a proxy's rules: the commands
+// the proxy sends it and the notifications it sends back. The rules come
+// from the platform's definitions (internal/definitions).
 package proxyrules
 
 import (
 	"regexp"
 	"strings"
 )
-
-// Format is the rule document format this engine reads.
-const Format = 1
 
 // Param is one documented parameter of a command or notification.
 type Param struct {
@@ -31,7 +27,6 @@ type Message struct {
 
 // Rules is the rule document for one proxy.
 type Rules struct {
-	Format  int      `json:"format"`
 	Proxy   string   `json:"proxy"`
 	Aliases []string `json:"aliases,omitempty"`
 	Title   string   `json:"title"`

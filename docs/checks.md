@@ -5,8 +5,8 @@ runs it under injected faults:
 
 | Command | Checks | Needs |
 | --- | --- | --- |
-| `driverforge build` | [proxies](#proxies), [OS compatibility](compatibility.md), [driver.xml](#driverxml) and [names](#names), then the build itself | sign-in for the proxy rules; the rest needs nothing |
-| `driverforge fuzz` | [fuzzing](#fuzzing): the driver run under injected faults | Lua 5.1 and Harness; sign-in to send proxy commands |
+| `driverforge build` | [proxies](#proxies), [OS compatibility](compatibility.md), [driver.xml](#driverxml) and [names](#names), then the build itself | nothing; the proxy rules are downloaded once per version |
+| `driverforge fuzz` | [fuzzing](#fuzzing): the driver run under injected faults | Lua 5.1 and Harness |
 
 `driverforge build --dry-run` answers "would this build right now?". It runs
 the checks and the whole build, prepackage commands included, in a temporary
@@ -62,17 +62,23 @@ parses.
 The proxies are the top-level `<proxies>` in `driver.xml`, reported under
 structured output as `declared_proxies`.
 
-The command and notification checks use proxy rules that Driverforge serves to
-signed-in accounts, built from Snap One's published proxy guides. Each run
-fetches the rules for those proxies, covering every command and
-notification each proxy can exchange on any OS release, and
-keeps them in the user cache directory for an hour; when a refresh fails, the
-last rules fetched are used. Without any (signed out, or offline with nothing
-cached) the build and fuzz warn `proxy_rules_unavailable`, saying why, and the
-build goes ahead without the proxy check. Driverforge doesn't have rules for
-every proxy yet (media service, for one): the build says which proxies it
-couldn't check, and under structured output warns `proxy_rules_unknown` for
-each.
+The command and notification checks use the proxy rules in the Control4
+definitions, generated from Snap One's published proxy guides. They cover every
+command and notification each proxy can exchange on any OS release, so one
+release of the definitions covers every Control4 OS.
+
+The definitions are released on their own, with no sign-in needed to download
+them. `.driverforge/config.json` pins a version as `definitionsVersion`, which
+`driverforge init` sets to the latest, so a new release can't change what an
+unchanged commit's checks report. `driverforge upgrade` offers newer
+definitions. A project without a pin uses the latest. Each version is
+downloaded once and kept in the user cache directory.
+
+Offline with nothing cached, the build and fuzz warn `proxy_rules_unavailable`,
+saying why, and the build goes ahead without the proxy check. The definitions
+don't have rules for every proxy yet (media service, for one): the build says
+which proxies it couldn't check, and under structured output warns
+`proxy_rules_unknown` for each.
 
 Every proxy finding is a warning: a driver implements its proxy a command at a
 time, and these list what's left.

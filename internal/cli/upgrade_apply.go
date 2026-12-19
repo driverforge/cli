@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/driverforge/cli/internal/clierr"
+	"github.com/driverforge/cli/internal/definitions"
 	"github.com/driverforge/cli/internal/gitrepo"
 )
 
@@ -33,10 +34,10 @@ func applyUpgrades(ctx context.Context, out io.Writer, names []string, branch st
 	for _, name := range names {
 		name = strings.TrimSpace(name)
 		switch name {
-		case "cli", "agent", "sdk", "template", "skills":
+		case "cli", "agent", "sdk", "definitions", "template", "skills":
 			wanted[name] = true
 		default:
-			return result, clierr.WithCode(clierr.User(fmt.Sprintf("unknown upgrade component %q", name), "pass cli, agent, sdk, template, or skills to --apply"), codeUsage)
+			return result, clierr.WithCode(clierr.User(fmt.Sprintf("unknown upgrade component %q", name), "pass cli, agent, sdk, definitions, template, or skills to --apply"), codeUsage)
 		}
 	}
 
@@ -44,7 +45,7 @@ func applyUpgrades(ctx context.Context, out io.Writer, names []string, branch st
 		id    string
 		build func(context.Context, io.Writer) compRow
 	}{
-		{"cli", cliRow}, {"agent", agentRow}, {"sdk", sdkRow}, {"template", templateRow},
+		{"cli", cliRow}, {"agent", agentRow}, {"sdk", sdkRow}, {"definitions", definitionsRow}, {"template", templateRow},
 	}
 	var rows []compRow
 	var nextBinary string
@@ -94,7 +95,7 @@ func applyUpgrades(ctx context.Context, out io.Writer, names []string, branch st
 		if row.binary != "" {
 			opts.binary = row.binary
 		}
-		if row.name == "Driverforge SDK" || row.name == "Template" {
+		if row.name == "Driverforge SDK" || row.name == definitions.Title(definitions.Control4) || row.name == "Template" {
 			opts.branch, opts.inBatch = "", true
 		}
 		if len(changes.Conflicts) > 0 {

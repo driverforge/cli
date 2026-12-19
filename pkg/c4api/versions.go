@@ -42,3 +42,11 @@ func WriteVersions(w io.Writer) error {
 	}
 	return nil
 }
+
+// Since returns the table's first release of a host call, or empty when the
+// reference doesn't give one.
+func (v VersionTable) Since(name string) string { return v.Versions[name] }
+
+// Embedded returns the table built into this binary, for when no
+// definitions are available.
+func Embedded() (VersionTable, error) { return table() }

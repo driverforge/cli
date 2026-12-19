@@ -7,8 +7,10 @@ package driverforgeconfig
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 
 	"github.com/driverforge/cli/internal/clierr"
@@ -33,15 +35,19 @@ type Project struct {
 // slug — UUIDs are an internal graph detail the CLI resolves on demand, so they
 // aren't persisted here.
 type Config struct {
-	Template     *Template `json:"template,omitempty"`
-	Schema       int       `json:"schema"`
-	Org          string    `json:"org"` // organization slug
-	Project      Project   `json:"project"`
-	SDKVersion   string    `json:"sdkVersion"`
-	SDKDir       string    `json:"sdkDir,omitempty"`
-	BuildTargets []string  `json:"buildTargets"`
-	Logger       string    `json:"logger,omitempty"`
-	Entry        string    `json:"entry"`
+	Template   *Template `json:"template,omitempty"`
+	Schema     int       `json:"schema"`
+	Org        string    `json:"org"` // organization slug
+	Project    Project   `json:"project"`
+	SDKVersion string    `json:"sdkVersion"`
+	// DefinitionsVersion pins the platform definitions the driver checks and
+	// fuzzing use (YYYYMMDDNN), so a new release can't change an unchanged
+	// commit's results. Empty uses the latest.
+	DefinitionsVersion string   `json:"definitionsVersion,omitempty"`
+	SDKDir             string   `json:"sdkDir,omitempty"`
+	BuildTargets       []string `json:"buildTargets"`
+	Logger             string   `json:"logger,omitempty"`
+	Entry              string   `json:"entry"`
 	// Versioning is how driverforge bumps the driver.xml <version> ("date" or
 	// "integer" — see internal/versioning), chosen during the init interview.
 	Versioning string `json:"versioning,omitempty"`
@@ -121,8 +127,15 @@ func Load(projectRoot string) (*Config, error) {
 			Err:     err,
 		}
 	}
+	if c.DefinitionsVersion != "" && !definitionsVersionRe.MatchString(c.DefinitionsVersion) {
+		return nil, clierr.WithCode(clierr.UserT("Invalid definitions version",
+			fmt.Sprintf("definitionsVersion %q in %s isn't a definitions version", c.DefinitionsVersion, Path(projectRoot)),
+			"use a version like 2026121601, or run `driverforge upgrade` to pin the latest"), clierr.CodeInvalidConfig)
+	}
 	return &c, nil
 }
+
+var definitionsVersionRe = regexp.MustCompile(`^20\d{6}\d{2}$`)
 
 // WithTemplate adds provenance to a scaffolded config, preserving its other fields.
 func WithTemplate(data []byte, template Template) ([]byte, error) {

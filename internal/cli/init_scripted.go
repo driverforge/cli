@@ -246,19 +246,22 @@ func orgBySlug(ctx context.Context, cl *driverforgeapi.Client, slug string) (org
 // initOut is what init reports in structured output. Applied is false for a
 // dry run, and for a project that was already set up.
 type initOut struct {
-	Applied       bool            `json:"applied"`
-	DryRun        bool            `json:"dry_run"`
-	AlreadySetUp  bool            `json:"already_set_up"`
-	Org           initOrgOut      `json:"org"`
-	Project       initProjectOut  `json:"project"`
-	SDKVersion    string          `json:"sdk_version"`
-	Versioning    string          `json:"versioning"`
-	BuildConfigs  bool            `json:"build_configs"`
-	Logger        string          `json:"logger"`
-	Branch        string          `json:"branch"`
-	CommitMessage string          `json:"commit_message"`
-	Changes       []initChangeOut `json:"changes"`
-	Warnings      []warning       `json:"warnings"`
+	Applied      bool           `json:"applied"`
+	DryRun       bool           `json:"dry_run"`
+	AlreadySetUp bool           `json:"already_set_up"`
+	Org          initOrgOut     `json:"org"`
+	Project      initProjectOut `json:"project"`
+	SDKVersion   string         `json:"sdk_version"`
+	// DefinitionsVersion is the Control4 definitions pinned, or empty when
+	// none could be resolved and the project uses the latest.
+	DefinitionsVersion string          `json:"definitions_version"`
+	Versioning         string          `json:"versioning"`
+	BuildConfigs       bool            `json:"build_configs"`
+	Logger             string          `json:"logger"`
+	Branch             string          `json:"branch"`
+	CommitMessage      string          `json:"commit_message"`
+	Changes            []initChangeOut `json:"changes"`
+	Warnings           []warning       `json:"warnings"`
 }
 
 type initOrgOut struct {

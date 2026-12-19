@@ -21,7 +21,7 @@ logs, and errors show up in a dashboard.
 | **Anvil Agent** | Lua 5.1 | On the Control4 controller (a driver itself) | Receives uploads + installs drivers; registers the controller; forwards telemetry |
 | **Graph backend** | NestJS GraphQL + Prisma/Postgres | Cloud | Source of truth: orgs, projects, devices, entitlements/billing |
 | **IDP (Ory)** | Hydra (OAuth2) + Kratos (identity) | Cloud | Issues/validates tokens for CLI and Agent; publishes JWKS |
-| **Release store** | Azure Blob (`releases.driverforge.com`) | Cloud/CDN | Versioned, manifest-driven distribution of CLI, Agent, and SDK |
+| **Release store** | Azure Blob (`releases.driverforge.com`) | Cloud/CDN | Versioned, manifest-driven distribution of CLI, Agent, SDK and platform definitions |
 | **Telemetry sinks** | MQTT broker + ingest, Sentry, Mixpanel, Grafana | Cloud | Driver/agent telemetry (MQTT); CLI product/crash analytics (opt-in) |
 
 ### System context

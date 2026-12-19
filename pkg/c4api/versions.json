@@ -197,6 +197,8 @@
     "C4:WritePKCS12": "3.1.2",
     "C4:XmlEscapeString": "1.6.0",
     "C4:blowfishEcbEncrypt": "1.6.0",
+    "C4:hton_l": "1.6.0",
+    "C4:ntoh_l": "1.6.0",
     "C4:url": "2.10.5",
     "C4:urlCancel": "2.7.0",
     "C4:urlCancelAll": "2.8.1",

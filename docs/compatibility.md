@@ -60,12 +60,10 @@ after initialization. The API accepts top-level XML tags.
 
 ## DriverWorks API versions
 
-The CLI embeds `pkg/c4api/versions.json` and exports the same JSON with
-`driverforge api-versions`. Harness and other tooling can consume
-`versions` using keys such as `C4:SendToProxy`. `no_stated_version` lists
-documented host calls whose pages do not state their introduction versions.
-
-Regenerate the data from a checkout of the
-[DriverWorks API source](https://github.com/snap-one/docs-driverworks-api) with
-`node scripts/gen-c4-api-versions.js /path/to/docs-driverworks-api`. The data
-records the upstream revision and only call identifiers and version facts.
+The OS check reads when each DriverWorks call was introduced from the Control4
+definitions, the same release as the [proxy rules](checks.md#proxies), at the
+version the project pins. `driverforge api-versions` prints that table as JSON
+for Harness and other tooling: `versions` maps keys such as `C4:SendToProxy` to
+an OS version, and `no_stated_version` lists documented calls whose pages
+don't state their introduction version. Offline with no definitions cached,
+both use the copy built into the CLI, `pkg/c4api/versions.json`.

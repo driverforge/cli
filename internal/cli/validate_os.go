@@ -17,7 +17,7 @@ import (
 	"github.com/driverforge/cli/pkg/c4api"
 )
 
-func validateOS(proj project.Project, cfg *driverforgeconfig.Config, report *validationOut) error {
+func validateOS(proj project.Project, cfg *driverforgeconfig.Config, versions c4api.VersionTable, report *validationOut) error {
 	oldest, err := authoredMinimumOS(proj)
 	if err != nil {
 		return err
@@ -46,8 +46,8 @@ func validateOS(proj project.Project, cfg *driverforgeconfig.Config, report *val
 	}
 	bundle := filepath.Clean(initdriver.VendorBundlePath(proj.SrcDir, cfg.SDKDir))
 	var own [][2]string
-	sdk := osValidation{report: report, quiet: true}
-	vendored := osValidation{report: report, quiet: true}
+	sdk := osValidation{versions: versions, report: report, quiet: true}
+	vendored := osValidation{versions: versions, report: report, quiet: true}
 	err = walkLua(proj, func(path, relative string) error {
 		switch {
 		case filepath.Clean(path) == bundle:
@@ -83,7 +83,7 @@ func validateOS(proj project.Project, cfg *driverforgeconfig.Config, report *val
 				floor, vendored.required, vendored.newest.Call, vendored.newest.File, vendored.newest.Line)})
 	}
 
-	scan := osValidation{minimum: minimum, floor: floor, report: report}
+	scan := osValidation{minimum: minimum, floor: floor, versions: versions, report: report}
 	for _, other := range []osValidation{sdk, vendored} {
 		if other.known && (!scan.known || other.required.Compare(scan.required) > 0) {
 			scan.required, scan.known = other.required, true
@@ -135,7 +135,9 @@ type osValidation struct {
 	quiet bool
 	// newest is the call that needs required, for messages.
 	newest validationIssue
-	report *validationOut
+	// versions says when each DriverWorks call was introduced.
+	versions c4api.VersionTable
+	report   *validationOut
 }
 
 func (s *osValidation) checkFile(path, relative string) error {
@@ -169,10 +171,7 @@ func (s *osValidation) checkFile(path, relative string) error {
 // would otherwise be reported (or, in code the project doesn't own, would
 // raise what it requires); a call it covers is left out entirely.
 func (s *osValidation) checkCall(file string, call control4os.Call, ignores *luaignore.Set) error {
-	since, err := c4api.Since(call.Name)
-	if err != nil {
-		return err
-	}
+	since := s.versions.Since(call.Name)
 	if since == "" {
 		if ignores.Use(call.Line, luaignore.OS, call.Name) {
 			return nil

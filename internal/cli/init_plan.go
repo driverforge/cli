@@ -38,14 +38,15 @@ func buildInitChanges(proj project.Project, dp driverPlan, org orgctx.Org, linke
 		return nil, err
 	}
 	cfg := driverforgeconfig.Config{
-		Org:          org.Slug,
-		Project:      driverforgeconfig.Project{Slug: linked.Slug, Name: linked.Name},
-		SDKVersion:   dp.version,
-		SDKDir:       dp.sdkDir,
-		BuildTargets: dp.targets,
-		Logger:       dp.logger,
-		Entry:        dp.entryRel,
-		Versioning:   dp.scheme,
+		Org:                org.Slug,
+		Project:            driverforgeconfig.Project{Slug: linked.Slug, Name: linked.Name},
+		SDKVersion:         dp.version,
+		DefinitionsVersion: dp.definitions,
+		SDKDir:             dp.sdkDir,
+		BuildTargets:       dp.targets,
+		Logger:             dp.logger,
+		Entry:              dp.entryRel,
+		Versioning:         dp.scheme,
 	}
 	if dp.config != nil {
 		cfg.Template = dp.config.Template

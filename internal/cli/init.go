@@ -39,6 +39,8 @@ type driverPlan struct {
 	entryRel     string
 	scheme       string
 	config       *driverforgeconfig.Config
+	// definitions is the definitions version to pin, or empty for the latest.
+	definitions string
 }
 
 // initPreflight rejects, before any prompting, the conditions that make
@@ -339,9 +341,11 @@ func runInit(ctx context.Context, out io.Writer, projectDir string, o initOpts) 
 	}
 	g.dp.config = cfg
 	g.dp.minimumOS = minimumOS
+	g.dp.definitions = initDefinitions(ctx, cfg)
 	doc.Org = initOrgOut{Slug: g.org.Slug, Name: g.org.Name}
 	doc.setProject(g.pp, nil)
 	doc.SDKVersion, doc.Versioning, doc.Logger = g.dp.version, g.dp.scheme, g.dp.logger
+	doc.DefinitionsVersion = g.dp.definitions
 	doc.BuildConfigs = g.dp.buildTargets
 	doc.Branch, doc.CommitMessage = g.branch, g.commitMsg
 
@@ -383,6 +387,7 @@ func alreadySetUpOut(doc initOut, cfg *driverforgeconfig.Config) initOut {
 	doc.Org = initOrgOut{Slug: cfg.Org}
 	doc.Project = initProjectOut{Action: "link", Slug: cfg.Project.Slug, Name: cfg.Project.Name}
 	doc.SDKVersion, doc.Versioning, doc.Logger = cfg.SDKVersion, cfg.Versioning, cfg.Logger
+	doc.DefinitionsVersion = cfg.DefinitionsVersion
 	doc.BuildConfigs = len(cfg.BuildTargets) > 0
 	return doc
 }

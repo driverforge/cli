@@ -119,6 +119,7 @@ func probeComponents(ctx context.Context, out io.Writer) []compRow {
 		func() compRow { return cliRow(ctx, out) },
 		func() compRow { return agentRow(ctx, out) },
 		func() compRow { return sdkRow(ctx, out) },
+		func() compRow { return definitionsRow(ctx, out) },
 		func() compRow { return templateRow(ctx, out) },
 	}
 	rows := make([]compRow, len(builders))

@@ -7,30 +7,65 @@ import (
 	"net"
 	"time"
 
-	"github.com/driverforge/cli/internal/auth"
-	"github.com/driverforge/cli/internal/clierr"
-	"github.com/driverforge/cli/internal/driverforgeapi"
+	"github.com/driverforge/cli/internal/definitions"
 	"github.com/driverforge/cli/internal/driverforgeconfig"
 	"github.com/driverforge/cli/internal/errreport"
 	"github.com/driverforge/cli/internal/luaignore"
 	"github.com/driverforge/cli/internal/proxyrules"
+	"github.com/driverforge/cli/pkg/c4api"
 )
 
-// proxyRulesFetcher returns the client that fetches proxy rules. Variable so
-// tests can run validate without reaching Driverforge.
-var proxyRulesFetcher = func() proxyrules.Fetcher { return driverforgeapi.New() }
+// loadDefinitions fetches the platform definitions. Variable so tests can
+// run validate without the release store.
+var loadDefinitions = definitions.Load
 
-const proxyRulesTimeout = 10 * time.Second
+const definitionsTimeout = 10 * time.Second
+
+// runDefinitions loads the project's definitions at most once per run, for
+// the proxy check, the OS check and fuzzing.
+type runDefinitions struct {
+	pin    string
+	done   bool
+	loaded definitions.Loaded
+	err    error
+}
+
+func newRunDefinitions(cfg *driverforgeconfig.Config) *runDefinitions {
+	d := &runDefinitions{}
+	if cfg != nil {
+		d.pin = cfg.DefinitionsVersion
+	}
+	return d
+}
+
+func (d *runDefinitions) get(ctx context.Context) (definitions.Loaded, error) {
+	if !d.done {
+		ctx, cancel := context.WithTimeout(ctx, definitionsTimeout)
+		defer cancel()
+		d.loaded, d.err = loadDefinitions(ctx, definitions.Control4, d.pin)
+		d.done = true
+	}
+	return d.loaded, d.err
+}
+
+// apiVersions is the API versions table the OS check uses: the definitions'
+// when they're available, otherwise the one built into the CLI.
+func (d *runDefinitions) apiVersions(ctx context.Context) (c4api.VersionTable, error) {
+	if loaded, err := d.get(ctx); err == nil {
+		return loaded.API, nil
+	}
+	return c4api.Embedded()
+}
 
 // validateProxyRules checks the Lua against the commands and notifications
-// Anvil documents for the configured proxies. The rules need a signed-in
-// account; signed out, offline or rate limited, the check is skipped and says
-// why. It runs in every build, so no failure to fetch the rules may stop one:
-// anything unexpected is reported as a bug and the check skipped.
-func validateProxyRules(ctx context.Context, fetcher proxyrules.Fetcher, cfg *driverforgeconfig.Config, program *luaProgram, report *validationOut) ([]proxyrules.Rules, error) {
-	rules, err := loadProxyRules(ctx, fetcher, report)
-	if err != nil || len(rules) == 0 {
-		return nil, err
+// the definitions document for the declared proxies. Offline with nothing
+// cached, the check is skipped and says why. It runs in every build, so no
+// failure to get the definitions may stop one: anything unexpected is
+// reported as a bug and the check skipped.
+func validateProxyRules(ctx context.Context, defs *runDefinitions, cfg *driverforgeconfig.Config, program *luaProgram, report *validationOut) ([]proxyrules.Rules, error) {
+	rules := loadProxyRules(ctx, defs, report)
+	if len(rules) == 0 {
+		return nil, nil
 	}
 	program.reportParseErrors(report)
 	if program.parseErr {
@@ -40,29 +75,28 @@ func validateProxyRules(ctx context.Context, fetcher proxyrules.Fetcher, cfg *dr
 	return rules, checkProxyRules(cfg, program, rules, report)
 }
 
-// loadProxyRules fetches the rules for the declared proxies, warning about
+// loadProxyRules returns the rules for the declared proxies, warning about
 // any it couldn't get. Fuzzing sends the commands they document.
-func loadProxyRules(ctx context.Context, fetcher proxyrules.Fetcher, report *validationOut) ([]proxyrules.Rules, error) {
+func loadProxyRules(ctx context.Context, defs *runDefinitions, report *validationOut) []proxyrules.Rules {
 	if len(report.DeclaredProxies) == 0 {
-		return nil, nil
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, proxyRulesTimeout)
-	defer cancel()
-	result, err := proxyrules.Load(ctx, fetcher, "CONTROL4", report.DeclaredProxies)
+	loaded, err := defs.get(ctx)
 	if err != nil {
-		message, expected := proxyRulesUnavailable(err)
+		message, expected := definitionsUnavailable(err)
 		if !expected {
 			errreport.ReportQuietly(err, lastInvocation)
-			message = "proxy commands and notifications weren't checked: Driverforge couldn't provide the proxy rules"
+			message = "proxy commands and notifications weren't checked: the Control4 definitions couldn't be read"
 		}
 		report.Warnings = append(report.Warnings, validationIssue{Code: "proxy_rules_unavailable", Message: message})
-		return nil, nil
+		return nil
 	}
-	for _, proxy := range result.Unknown {
+	rules, unknown := loaded.Rules(report.DeclaredProxies)
+	for _, proxy := range unknown {
 		report.Warnings = append(report.Warnings, validationIssue{Code: "proxy_rules_unknown", Proxy: proxy,
-			Message: fmt.Sprintf("Driverforge has no rules for the %s proxy yet, so its commands and notifications weren't checked", proxy)})
+			Message: fmt.Sprintf("the Control4 definitions have no rules for the %s proxy yet, so its commands and notifications weren't checked", proxy)})
 	}
-	return result.Rules, nil
+	return rules
 }
 
 // checkProxyRules checks the Lua against the proxies' rules.
@@ -98,29 +132,24 @@ func checkProxyRules(cfg *driverforgeconfig.Config, program *luaProgram, rules [
 	return nil
 }
 
-// proxyRulesUnavailable words why the rules couldn't be had, and whether
-// that was to be expected: signed out, offline, rate limited, the service
-// down, or rules newer than this CLI reads. Anything else, such as the
-// service rejecting the query, is a bug to report.
-func proxyRulesUnavailable(err error) (string, bool) {
+// definitionsUnavailable words why the definitions couldn't be had, and
+// whether that was to be expected: offline with nothing cached, none
+// published, or a format newer than this CLI reads. Anything else, such as a
+// release that fails verification, is a bug to report.
+func definitionsUnavailable(err error) (string, bool) {
 	const skipped = "proxy commands and notifications weren't checked"
-	var unsupported proxyrules.ErrUnsupportedFormat
-	var limited *driverforgeapi.RateLimitError
-	var userErr *clierr.UserError
+	var unsupported definitions.ErrUnsupportedFormat
+	var notPublished definitions.ErrNotPublished
 	var netErr net.Error
 	switch {
-	case errors.Is(err, auth.ErrNotLoggedIn):
-		return skipped + ": sign in with `driverforge login` to check them", true
 	case errors.As(err, &unsupported):
-		return skipped + ": update driverforge to read the current proxy rules", true
-	case errors.As(err, &limited):
-		return skipped + ": Driverforge is rate limiting requests, so try again shortly", true
-	case errors.Is(err, context.DeadlineExceeded):
-		return skipped + ": Driverforge took too long to answer", true
-	case errors.As(err, &netErr):
-		return skipped + ": Driverforge couldn't be reached", true
-	case errors.As(err, &userErr):
-		return fmt.Sprintf("%s: %s", skipped, userErr.Message), true
+		return skipped + ": update driverforge to read the current Control4 definitions", true
+	case errors.As(err, &notPublished) && notPublished.Version != "":
+		return fmt.Sprintf("%s: Control4 definitions %s, which .driverforge/config.json pins, aren't published; run `driverforge upgrade` to pin the latest", skipped, notPublished.Version), true
+	case errors.As(err, &notPublished):
+		return skipped + ": no Control4 definitions are published yet", true
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr):
+		return skipped + ": the Control4 definitions couldn't be downloaded, and none are cached", true
 	default:
 		return "", false
 	}

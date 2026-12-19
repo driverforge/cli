@@ -48,11 +48,11 @@ from. Read that section in full before fixing: find it with
 check passes, and add a unit test for each fix with the c4-unit-test skill:
 send the command through Harness and check the notification that comes back.
 
-The rules are served to signed-in accounts. `proxy_rules_unavailable` means
-the run had none and checked nothing against the guides; its message says
-why. When it says to sign in, ask the person to run `driverforge login`, then
-run it again. Don't
-report the proxy checks as passed. `proxy_rules_unknown` means a proxy has no
+The rules come from the Control4 definitions the project pins in
+`.driverforge/config.json`. `proxy_rules_unavailable` means the run had none
+and checked nothing against the guides; its message says why, such as being
+offline with nothing cached or a pinned version that isn't published. Fix
+that and run it again. Don't report the proxy checks as passed. `proxy_rules_unknown` means a proxy has no
 rules yet: say so in the report, and check that proxy's commands and
 notifications against its guide by hand, with a unit test for each.
 

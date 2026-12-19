@@ -34,12 +34,12 @@ func TestVersionTableAndExportAgree(t *testing.T) {
 // The reference writes object methods, callbacks and a few misnamed pages as
 // C4 calls. Only calls a driver makes on C4 belong in the table.
 func TestVersionsListOnlyC4Calls(t *testing.T) {
-	for _, name := range []string{"C4:ReadUntil", "C4:Close", "C4:TicketId", "C4:Ping", "C4:OnBindingChanged", "C4:GetPrivateKeyPassword", "C4:htoh_1", "C4:ntoh_1"} {
+	for _, name := range []string{"C4:ReadUntil", "C4:Close", "C4:TicketId", "C4:Ping", "C4:OnBindingChanged", "C4:GetPrivateKeyPassword", "C4:htoh_1", "C4:ntoh_1", "C4:hton_s", "C4:htonl"} {
 		if since, err := Since(name); err != nil || since != "" {
 			t.Errorf("Since(%q) = %q, %v; want no entry", name, since, err)
 		}
 	}
-	for name, want := range map[string]string{"C4:CreateTCPClient": "1.6.0", "C4:GetUname": "3.3.1", "C4:url": "2.10.5"} {
+	for name, want := range map[string]string{"C4:CreateTCPClient": "1.6.0", "C4:GetUname": "3.3.1", "C4:url": "2.10.5", "C4:hton_l": "1.6.0", "C4:ntoh_l": "1.6.0"} {
 		if since, err := Since(name); err != nil || since != want {
 			t.Errorf("Since(%q) = %q, %v; want %q", name, since, err, want)
 		}

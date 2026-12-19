@@ -33,8 +33,8 @@ It applies throughout.
 ## In CI
 
 The checks need the `driverforge` CLI and the repo's test tools on the runner,
-and no controller. The proxy check needs sign-in for the proxy
-rules, and warns without it; `driverforge fuzz` needs Lua 5.1 and Harness.
+and no controller. The proxy check downloads the definitions the project
+pins, once; `driverforge fuzz` needs Lua 5.1 and Harness.
 In CI, fuzz with random seeds like anywhere else: a failure prints the seed
 that reproduces it, so quote that seed in the review and replay it with
 `--seed`.
