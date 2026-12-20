@@ -81,6 +81,9 @@ const (
 	// Running a driver locally.
 	codeRuntimeUnavailable = "runtime_unavailable"
 
+	// The Control4 definitions couldn't be downloaded, and none are cached.
+	codeDefinitionsUnavailable = "definitions_unavailable"
+
 	// Agent skills.
 	codeSkillNotFound     = "skill_not_found"
 	codeSkillConflict     = "skill_conflict"

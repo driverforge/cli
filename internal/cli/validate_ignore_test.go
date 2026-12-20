@@ -85,6 +85,7 @@ func TestValidateAppliesIgnoreCommentsAndExclusions(t *testing.T) {
 }
 
 func TestValidateWarnsWhenExcludedCodeNeedsANewerOS(t *testing.T) {
+	stubAPIVersions(t)
 	t.Setenv("DRIVERFORGE_OUTPUT", "json")
 	dir := writeBuildableProject(t)
 	writeCompatibilityFixture(t, dir, "3.3.0", nil)

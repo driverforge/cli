@@ -15,6 +15,7 @@ import (
 	"github.com/driverforge/cli/internal/project"
 	"github.com/driverforge/cli/internal/proxyrules"
 	"github.com/driverforge/cli/internal/ui"
+	"github.com/driverforge/cli/pkg/c4api"
 	"github.com/spf13/cobra"
 )
 
@@ -105,8 +106,7 @@ C4:SendToProxy to an OS version; no_stated_version lists documented calls
 whose pages give no version.
 
 The table comes from the Control4 definitions the project pins in
-.driverforge/config.json, or the latest outside a project. Offline with none
-cached, it's the table built into this CLI.`,
+.driverforge/config.json, or the latest outside a project.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var cfg *driverforgeconfig.Config
@@ -115,13 +115,17 @@ cached, it's the table built into this CLI.`,
 					return err
 				}
 			}
-			versions, err := newRunDefinitions(cfg).apiVersions(cmd.Context())
+			loaded, err := newRunDefinitions(cfg).get(cmd.Context())
 			if err != nil {
-				return err
+				reason, expected := definitionsUnavailable(err)
+				if !expected {
+					return err
+				}
+				return clierr.WithCode(clierr.UserT("Control4 definitions unavailable", capitalise(reason), ""), codeDefinitionsUnavailable)
 			}
 			encoder := json.NewEncoder(cmd.OutOrStdout())
 			encoder.SetIndent("", "  ")
-			return encoder.Encode(versions)
+			return encoder.Encode(loaded.API)
 		},
 	}
 }
@@ -266,12 +270,17 @@ func (v *validationRun) proxies() error {
 
 func (v *validationRun) os() error {
 	check := v.report.start(v.p, checkOS, "Checking OS compatibility…")
-	versions, err := v.defs.apiVersions(v.ctx)
-	if err != nil {
-		return err
+	// Without the definitions the calls can't be checked, but the minimum OS
+	// is still read and reported.
+	var versions *c4api.VersionTable
+	if loaded, err := v.defs.get(v.ctx); err == nil {
+		versions = &loaded.API
 	}
 	if err := validateOS(v.proj, v.cfg, versions, &v.report); err != nil {
 		return err
+	}
+	if versions == nil && v.report.MinimumOS != "" {
+		v.report.Warnings = append(v.report.Warnings, v.defs.skipped("api_versions_unavailable", "DriverWorks calls weren't checked against the minimum OS"))
 	}
 	detail := ""
 	if v.report.MinimumOS != "" {
@@ -436,6 +445,10 @@ var skippedChecks = map[string]struct{ check, reason, enable string }{
 	"proxy_rules_unavailable": {
 		check:  checkProxies,
 		reason: "proxy rules unavailable",
+	},
+	"api_versions_unavailable": {
+		check:  checkOS,
+		reason: "DriverWorks API versions unavailable",
 	},
 	"supported_os_undeclared": {
 		check:  checkOS,

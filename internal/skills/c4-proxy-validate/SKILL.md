@@ -52,7 +52,9 @@ The rules come from the Control4 definitions the project pins in
 `.driverforge/config.json`. `proxy_rules_unavailable` means the run had none
 and checked nothing against the guides; its message says why, such as being
 offline with nothing cached or a pinned version that isn't published. Fix
-that and run it again. Don't report the proxy checks as passed. `proxy_rules_unknown` means a proxy has no
+that and run it again. Don't report the proxy checks as passed.
+`api_versions_unavailable` is the same for the OS check: the calls weren't
+checked against the minimum OS, so don't report it as passed either. `proxy_rules_unknown` means a proxy has no
 rules yet: say so in the report, and check that proxy's commands and
 notifications against its guide by hand, with a unit test for each.
 

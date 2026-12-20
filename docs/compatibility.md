@@ -66,4 +66,6 @@ version the project pins. `driverforge api-versions` prints that table as JSON
 for Harness and other tooling: `versions` maps keys such as `C4:SendToProxy` to
 an OS version, and `no_stated_version` lists documented calls whose pages
 don't state their introduction version. Offline with no definitions cached,
-both use the copy built into the CLI, `pkg/c4api/versions.json`.
+the OS check reads the minimum OS but doesn't check the calls, warning
+`api_versions_unavailable` with the reason, and `driverforge api-versions`
+fails with `definitions_unavailable`.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,21 @@ import (
 	"github.com/driverforge/cli/internal/proxyrules"
 	"github.com/driverforge/cli/pkg/c4api"
 )
+
+// testAPIVersions is a snapshot of the API versions table the Control4
+// definitions publish.
+func testAPIVersions(t *testing.T) c4api.VersionTable {
+	t.Helper()
+	data, err := os.ReadFile("testdata/api-versions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v c4api.VersionTable
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
 
 const lockRulesFixture = `{"proxy":"lock","title":"Lock","source":{"url":"https://docs.example/lock","revision":"abc"},
 "commands":[{"name":"LOCK","url":"https://docs.example/lock#lock","params":[],"required":true},
@@ -27,10 +43,7 @@ func stubDefinitions(t *testing.T) (*atomic.Int32, *[]string) {
 	if err := json.Unmarshal([]byte(lockRulesFixture), &lock); err != nil {
 		t.Fatal(err)
 	}
-	api, err := c4api.Embedded()
-	if err != nil {
-		t.Fatal(err)
-	}
+	api := testAPIVersions(t)
 	var loads atomic.Int32
 	var pins []string
 	previous := loadDefinitions
@@ -42,6 +55,48 @@ func stubDefinitions(t *testing.T) (*atomic.Int32, *[]string) {
 	}
 	t.Cleanup(func() { loadDefinitions = previous })
 	return &loads, &pins
+}
+
+// stubAPIVersions serves Control4 definitions with the API versions table
+// and no proxy rules, for the OS check.
+func stubAPIVersions(t *testing.T) {
+	t.Helper()
+	api := testAPIVersions(t)
+	previous := loadDefinitions
+	loadDefinitions = func(_ context.Context, platform, _ string) (definitions.Loaded, error) {
+		d := &definitions.Definitions{Format: definitions.Format, Platform: platform, API: api}
+		return definitions.Loaded{Definitions: d, Version: "2026121601"}, nil
+	}
+	t.Cleanup(func() { loadDefinitions = previous })
+}
+
+// Offline with nothing cached, the OS check still reads the minimum OS but
+// can't check the calls, and says so.
+func TestBuildSkipsTheCallCheckWithoutDefinitions(t *testing.T) {
+	t.Setenv("DRIVERFORGE_OUTPUT", "json")
+	dir := writeBuildableProject(t)
+	writeCompatibilityFixture(t, dir, "3.0.0", nil)
+	writeTemplateFixture(t, dir, "src/driver.lua", "C4:GetDriverConfigInfoById(1, 'x')\n")
+	out, code := runCompatibilityCommand(t, dir, "build", "--dry-run")
+	report := passedValidation(t, out, code)
+	if report["minimum_os"] != "3.0.0" {
+		t.Errorf("minimum_os = %v: %s", report["minimum_os"], out)
+	}
+	skipped := findingsWith(report, "warnings", "api_versions_unavailable")
+	if len(skipped) != 1 || !strings.Contains(skipped[0]["message"].(string), "none are cached") {
+		t.Fatalf("warnings: %s", out)
+	}
+	if strings.Contains(out, "C4:GetDriverConfigInfoById") {
+		t.Errorf("a call was checked without a versions table: %s", out)
+	}
+}
+
+func TestAPIVersionsFailsWithoutDefinitions(t *testing.T) {
+	t.Setenv("DRIVERFORGE_OUTPUT", "json")
+	out, code := runCompatibilityCommand(t, t.TempDir(), "api-versions")
+	if code == 0 || !strings.Contains(out, `"definitions_unavailable"`) {
+		t.Fatalf("api-versions exited %d: %s", code, out)
+	}
 }
 
 func TestValidateChecksProxyCommandsAndNotifications(t *testing.T) {

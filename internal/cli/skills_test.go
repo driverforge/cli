@@ -200,7 +200,7 @@ func TestSkillsNameOnlyRealCodesAndFields(t *testing.T) {
 		// the checks' issue and warning codes
 		"api_requires_newer_os", "minimum_os_below_sdk", "minimum_os_below_excluded", "ignore_unused", "ignore_unknown", "ignore_misplaced", "exclude_unused",
 		"proxy_command_unhandled", "proxy_notification_param_missing",
-		"proxy_rules_unavailable", "proxy_rules_unknown",
+		"proxy_rules_unavailable", "proxy_rules_unknown", "api_versions_unavailable",
 		"fuzz_driver_error", "fuzz_timers_piling", "fuzz_notification_param_missing",
 		"fuzz_command_unanswered", "fuzz_setup_incomplete", "fuzz_condition_not_boolean", "runtime_unavailable",
 		// details keys

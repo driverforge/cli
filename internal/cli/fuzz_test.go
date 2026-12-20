@@ -242,6 +242,7 @@ func TestFuzzTextListsFindingsUnderTheirRun(t *testing.T) {
 }
 
 func TestAPIVersionsPrintsTheTableTheOSCheckUses(t *testing.T) {
+	stubAPIVersions(t)
 	t.Setenv("DRIVERFORGE_OUTPUT", "json")
 	out, code := runCompatibilityCommand(t, t.TempDir(), "api-versions")
 	if code != 0 {

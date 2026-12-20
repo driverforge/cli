@@ -49,6 +49,7 @@ func TestBuildPackagesAuthoredMinimumOS(t *testing.T) {
 }
 
 func TestValidateReportsDeclaredProxiesAndUnguardedCalls(t *testing.T) {
+	stubAPIVersions(t)
 	t.Setenv("DRIVERFORGE_OUTPUT", "json")
 	dir := writeBuildableProject(t)
 	writeCompatibilityFixture(t, dir, "3.4.2", []string{"light_v2"})
@@ -88,6 +89,7 @@ LUA_ACTION = { A = function() end }
 }
 
 func TestValidateChecksCallsAgainstDriverXMLMinimumOS(t *testing.T) {
+	stubAPIVersions(t)
 	t.Setenv("DRIVERFORGE_OUTPUT", "json")
 	dir := writeBuildableProject(t)
 	writeCompatibilityFixture(t, dir, "3.3.0", []string{})
@@ -104,6 +106,7 @@ func TestValidateChecksCallsAgainstDriverXMLMinimumOS(t *testing.T) {
 }
 
 func TestValidateTreatsTheSDKsNeedsAsTheFloor(t *testing.T) {
+	stubAPIVersions(t)
 	t.Setenv("DRIVERFORGE_OUTPUT", "json")
 	dir := writeBuildableProject(t)
 	writeCompatibilityFixture(t, dir, "2.0.0", []string{})
@@ -143,6 +146,7 @@ func TestValidateTreatsTheSDKsNeedsAsTheFloor(t *testing.T) {
 }
 
 func TestValidateSummarisesUndocumentedCalls(t *testing.T) {
+	stubAPIVersions(t)
 	t.Setenv("DRIVERFORGE_OUTPUT", "json")
 	dir := writeBuildableProject(t)
 	writeCompatibilityFixture(t, dir, "3.3.0", nil)

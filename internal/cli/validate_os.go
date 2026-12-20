@@ -17,7 +17,10 @@ import (
 	"github.com/driverforge/cli/pkg/c4api"
 )
 
-func validateOS(proj project.Project, cfg *driverforgeconfig.Config, versions c4api.VersionTable, report *validationOut) error {
+// validateOS reads the minimum OS driver.xml declares and checks the
+// DriverWorks calls against it. With no versions table it only reads the
+// minimum.
+func validateOS(proj project.Project, cfg *driverforgeconfig.Config, versions *c4api.VersionTable, report *validationOut) error {
 	oldest, err := authoredMinimumOS(proj)
 	if err != nil {
 		return err
@@ -34,6 +37,9 @@ func validateOS(proj project.Project, cfg *driverforgeconfig.Config, versions c4
 	if err != nil {
 		return err
 	}
+	if versions == nil {
+		return nil
+	}
 
 	// The embedded Driverforge SDK runs in every build, so the newest OS its
 	// unguarded calls need is a floor for the whole driver. It is reported
@@ -46,8 +52,8 @@ func validateOS(proj project.Project, cfg *driverforgeconfig.Config, versions c4
 	}
 	bundle := filepath.Clean(initdriver.VendorBundlePath(proj.SrcDir, cfg.SDKDir))
 	var own [][2]string
-	sdk := osValidation{versions: versions, report: report, quiet: true}
-	vendored := osValidation{versions: versions, report: report, quiet: true}
+	sdk := osValidation{versions: *versions, report: report, quiet: true}
+	vendored := osValidation{versions: *versions, report: report, quiet: true}
 	err = walkLua(proj, func(path, relative string) error {
 		switch {
 		case filepath.Clean(path) == bundle:
@@ -83,7 +89,7 @@ func validateOS(proj project.Project, cfg *driverforgeconfig.Config, versions c4
 				floor, vendored.required, vendored.newest.Call, vendored.newest.File, vendored.newest.Line)})
 	}
 
-	scan := osValidation{minimum: minimum, floor: floor, versions: versions, report: report}
+	scan := osValidation{minimum: minimum, floor: floor, versions: *versions, report: report}
 	for _, other := range []osValidation{sdk, vendored} {
 		if other.known && (!scan.known || other.required.Compare(scan.required) > 0) {
 			scan.required, scan.known = other.required, true

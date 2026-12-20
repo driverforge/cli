@@ -12,7 +12,6 @@ import (
 	"github.com/driverforge/cli/internal/errreport"
 	"github.com/driverforge/cli/internal/luaignore"
 	"github.com/driverforge/cli/internal/proxyrules"
-	"github.com/driverforge/cli/pkg/c4api"
 )
 
 // loadDefinitions fetches the platform definitions. Variable so tests can
@@ -24,10 +23,11 @@ const definitionsTimeout = 10 * time.Second
 // runDefinitions loads the project's definitions at most once per run, for
 // the proxy check, the OS check and fuzzing.
 type runDefinitions struct {
-	pin    string
-	done   bool
-	loaded definitions.Loaded
-	err    error
+	pin      string
+	done     bool
+	loaded   definitions.Loaded
+	err      error
+	reported bool
 }
 
 func newRunDefinitions(cfg *driverforgeconfig.Config) *runDefinitions {
@@ -48,13 +48,19 @@ func (d *runDefinitions) get(ctx context.Context) (definitions.Loaded, error) {
 	return d.loaded, d.err
 }
 
-// apiVersions is the API versions table the OS check uses: the definitions'
-// when they're available, otherwise the one built into the CLI.
-func (d *runDefinitions) apiVersions(ctx context.Context) (c4api.VersionTable, error) {
-	if loaded, err := d.get(ctx); err == nil {
-		return loaded.API, nil
+// skipped is the warning for a check that couldn't run because the
+// definitions couldn't be loaded. An unexpected failure is a bug, reported
+// once however many checks it skips.
+func (d *runDefinitions) skipped(code, what string) validationIssue {
+	reason, expected := definitionsUnavailable(d.err)
+	if !expected {
+		if !d.reported {
+			errreport.ReportQuietly(d.err, lastInvocation)
+			d.reported = true
+		}
+		reason = "the Control4 definitions couldn't be read"
 	}
-	return c4api.Embedded()
+	return validationIssue{Code: code, Message: what + ": " + reason}
 }
 
 // validateProxyRules checks the Lua against the commands and notifications
@@ -83,12 +89,7 @@ func loadProxyRules(ctx context.Context, defs *runDefinitions, report *validatio
 	}
 	loaded, err := defs.get(ctx)
 	if err != nil {
-		message, expected := definitionsUnavailable(err)
-		if !expected {
-			errreport.ReportQuietly(err, lastInvocation)
-			message = "proxy commands and notifications weren't checked: the Control4 definitions couldn't be read"
-		}
-		report.Warnings = append(report.Warnings, validationIssue{Code: "proxy_rules_unavailable", Message: message})
+		report.Warnings = append(report.Warnings, defs.skipped("proxy_rules_unavailable", "proxy commands and notifications weren't checked"))
 		return nil
 	}
 	rules, unknown := loaded.Rules(report.DeclaredProxies)
@@ -137,19 +138,18 @@ func checkProxyRules(cfg *driverforgeconfig.Config, program *luaProgram, rules [
 // published, or a format newer than this CLI reads. Anything else, such as a
 // release that fails verification, is a bug to report.
 func definitionsUnavailable(err error) (string, bool) {
-	const skipped = "proxy commands and notifications weren't checked"
 	var unsupported definitions.ErrUnsupportedFormat
 	var notPublished definitions.ErrNotPublished
 	var netErr net.Error
 	switch {
 	case errors.As(err, &unsupported):
-		return skipped + ": update driverforge to read the current Control4 definitions", true
+		return "update driverforge to read the current Control4 definitions", true
 	case errors.As(err, &notPublished) && notPublished.Version != "":
-		return fmt.Sprintf("%s: Control4 definitions %s, which .driverforge/config.json pins, aren't published; run `driverforge upgrade` to pin the latest", skipped, notPublished.Version), true
+		return fmt.Sprintf("Control4 definitions %s, which .driverforge/config.json pins, aren't published; run `driverforge upgrade` to pin the latest", notPublished.Version), true
 	case errors.As(err, &notPublished):
-		return skipped + ": no Control4 definitions are published yet", true
+		return "no Control4 definitions are published yet", true
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr):
-		return skipped + ": the Control4 definitions couldn't be downloaded, and none are cached", true
+		return "the Control4 definitions couldn't be downloaded, and none are cached", true
 	default:
 		return "", false
 	}

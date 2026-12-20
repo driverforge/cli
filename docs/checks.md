@@ -75,7 +75,9 @@ definitions. A project without a pin uses the latest. Each version is
 downloaded once and kept in the user cache directory.
 
 Offline with nothing cached, the build and fuzz warn `proxy_rules_unavailable`,
-saying why, and the build goes ahead without the proxy check. The definitions
+saying why, and the build goes ahead without the proxy check. The OS check
+likewise warns `api_versions_unavailable` and doesn't check DriverWorks calls
+against the minimum OS. The definitions
 don't have rules for every proxy yet (media service, for one): the build says
 which proxies it couldn't check, and under structured output warns
 `proxy_rules_unknown` for each.
