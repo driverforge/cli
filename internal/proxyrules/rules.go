@@ -77,7 +77,7 @@ func (c Capability) Set() bool {
 	return true
 }
 
-// declaredBy returns the first capability the driver sets that brings the
+// declaredBy returns the first capability the driver sets that expects the
 // command, if any.
 func (m Message) declaredBy(declared map[string]Capability) (string, Capability, bool) {
 	for _, link := range m.Capabilities {

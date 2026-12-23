@@ -73,7 +73,7 @@ func fanRules() Rules {
 	}
 }
 
-func TestCheckRequiresWhatADeclaredCapabilityBrings(t *testing.T) {
+func TestCheckRequiresWhatADeclaredCapabilityExpects(t *testing.T) {
 	driver := Driver{
 		Handles: func(name string) bool { return name == "TOGGLE_DIRECTION" },
 		Capabilities: map[string]Capability{
@@ -94,7 +94,7 @@ func TestCheckRequiresWhatADeclaredCapabilityBrings(t *testing.T) {
 	if want := "driver.xml sets can_reverse, so the fan proxy sends SET_DIRECTION, which no Lua handles in ReceivedFromProxy"; direction.Message != want {
 		t.Errorf("message = %q, want %q", direction.Message, want)
 	}
-	// can_set_preset is false, but preset_speed still brings SET_PRESET.
+	// can_set_preset is false, but preset_speed still expects SET_PRESET.
 	if findings[1].Line != 14 {
 		t.Errorf("SET_PRESET reported at %+v", findings[1])
 	}
