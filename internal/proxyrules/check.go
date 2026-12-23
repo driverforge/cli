@@ -36,6 +36,8 @@ type Driver struct {
 	// field or function name.
 	Handles func(name string) bool
 	Sends   []Send
+	// Capabilities are the ones driver.xml declares, by lower-case name.
+	Capabilities map[string]Capability
 }
 
 // Coverage summarises one proxy's documented commands against the driver.
@@ -60,10 +62,11 @@ func Check(rules []Rules, driver Driver) ([]Finding, []Coverage) {
 				continue
 			}
 			summary.Unhandled = append(summary.Unhandled, command.Name)
-			if command.Required {
+			if name, capability, set := command.declaredBy(driver.Capabilities); set {
 				findings = append(findings, Finding{
 					Code: CodeCommandUnhandled, Name: command.Name, Proxy: proxy.Proxy, URL: command.URL,
-					Message: fmt.Sprintf("the %s proxy sends %s, which no Lua handles in ReceivedFromProxy", proxy.Proxy, command.Name),
+					File: capability.File, Line: capability.Line,
+					Message: fmt.Sprintf("driver.xml sets %s, so the %s proxy sends %s, which no Lua handles in ReceivedFromProxy", name, proxy.Proxy, command.Name),
 				})
 			}
 		}

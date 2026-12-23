@@ -39,3 +39,36 @@ func TestParseTreeRejectsBrokenXML(t *testing.T) {
 		t.Error("parsed an empty document")
 	}
 }
+
+func TestReadCapabilities(t *testing.T) {
+	caps, err := ReadCapabilities([]byte(`<devicedata>
+  <capabilities>
+    <can_reverse>true</can_reverse>
+    <hvac_modes>Off,Heat</hvac_modes>
+    <colors><color/></colors>
+  </capabilities>
+</devicedata>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Capability{
+		{Name: "can_reverse", Value: "true", Line: 3},
+		{Name: "hvac_modes", Value: "Off,Heat", Line: 4},
+		{Name: "colors", Line: 5, Children: 1},
+	}
+	if len(caps) != len(want) {
+		t.Fatalf("caps = %+v", caps)
+	}
+	for i := range want {
+		if caps[i] != want[i] {
+			t.Errorf("caps[%d] = %+v, want %+v", i, caps[i], want[i])
+		}
+	}
+}
+
+func TestReadCapabilitiesWithoutAny(t *testing.T) {
+	caps, err := ReadCapabilities([]byte(`<devicedata><name>x</name></devicedata>`))
+	if err != nil || len(caps) != 0 {
+		t.Errorf("caps = %+v, err = %v", caps, err)
+	}
+}

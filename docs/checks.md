@@ -87,8 +87,17 @@ time, and these list what's left.
 
 | Code | Meaning |
 | --- | --- |
-| `proxy_command_unhandled` | The proxy sends a command every driver of its type must handle, and no Lua names it |
+| `proxy_command_unhandled` | driver.xml declares a capability that brings a command, and no Lua names it |
 | `proxy_notification_param_missing` | `C4:SendToProxy` sends a documented notification without a parameter its guide marks required |
+
+No command is required of every driver: Director sends it, and one the driver
+doesn't handle does nothing. A capability declared in driver.xml is a promise,
+though, and the definitions record which commands each guide says a capability
+brings: `<can_reverse>true</can_reverse>` on a fan brings `SET_DIRECTION`. The
+finding is reported at the capability's line in driver.xml. A capability set
+to `false`, `0` or left empty brings nothing, and one changed at runtime with
+`DYNAMIC_CAPABILITIES_CHANGED` isn't seen. Fuzzing sends a command tied to
+capabilities only when driver.xml sets one of them.
 
 The check only flags what a guide makes mandatory. A driver needn't send every
 notification its proxy documents, and a notification no guide documents, or a

@@ -68,7 +68,7 @@ func (d *runDefinitions) skipped(code, what string) validationIssue {
 // cached, the check is skipped and says why. It runs in every build, so no
 // failure to get the definitions may stop one: anything unexpected is
 // reported as a bug and the check skipped.
-func validateProxyRules(ctx context.Context, defs *runDefinitions, cfg *driverforgeconfig.Config, program *luaProgram, report *validationOut) ([]proxyrules.Rules, error) {
+func validateProxyRules(ctx context.Context, defs *runDefinitions, cfg *driverforgeconfig.Config, program *luaProgram, capabilities map[string]proxyrules.Capability, report *validationOut) ([]proxyrules.Rules, error) {
 	rules := loadProxyRules(ctx, defs, report)
 	if len(rules) == 0 {
 		return nil, nil
@@ -78,7 +78,7 @@ func validateProxyRules(ctx context.Context, defs *runDefinitions, cfg *driverfo
 		// Handlers in a file that doesn't parse can't be seen.
 		return rules, nil
 	}
-	return rules, checkProxyRules(cfg, program, rules, report)
+	return rules, checkProxyRules(cfg, program, rules, capabilities, report)
 }
 
 // loadProxyRules returns the rules for the declared proxies, warning about
@@ -101,8 +101,8 @@ func loadProxyRules(ctx context.Context, defs *runDefinitions, report *validatio
 }
 
 // checkProxyRules checks the Lua against the proxies' rules.
-func checkProxyRules(cfg *driverforgeconfig.Config, program *luaProgram, rules []proxyrules.Rules, report *validationOut) error {
-	driver := proxyrules.Driver{Handles: program.handles}
+func checkProxyRules(cfg *driverforgeconfig.Config, program *luaProgram, rules []proxyrules.Rules, capabilities map[string]proxyrules.Capability, report *validationOut) error {
+	driver := proxyrules.Driver{Handles: program.handles, Capabilities: capabilities}
 	owned := map[string]*luaSource{}
 	for _, file := range program.files {
 		if !file.owned() {

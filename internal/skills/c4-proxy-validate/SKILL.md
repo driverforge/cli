@@ -33,8 +33,12 @@ implemented a command at a time; the warnings are what's left:
 
 | Code | Means | Fix |
 | --- | --- | --- |
-| `proxy_command_unhandled` | A command every driver of that proxy type must handle, and no Lua names it | Handle it |
+| `proxy_command_unhandled` | driver.xml declares a capability that brings the command, and no Lua names it; reported at the capability's line | Handle it, or drop the capability if the device can't do it |
 | `proxy_notification_param_missing` | A documented notification sent without a parameter the guide marks required | Send the parameter |
+
+No command is required on its own: an unhandled one does nothing. The
+capabilities in driver.xml decide which commands must be handled, so check
+they match what the device can do.
 
 The check only flags what a guide makes mandatory. A notification no guide
 documents, or an extra parameter, may be the driver's own and isn't flagged,

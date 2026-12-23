@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/driverforge/cli/internal/clierr"
 	"github.com/driverforge/cli/internal/driverforgeconfig"
@@ -16,6 +17,7 @@ import (
 	"github.com/driverforge/cli/internal/proxyrules"
 	"github.com/driverforge/cli/internal/ui"
 	"github.com/driverforge/cli/pkg/c4api"
+	"github.com/driverforge/cli/pkg/c4z/driverxml"
 	"github.com/spf13/cobra"
 )
 
@@ -236,6 +238,9 @@ type validationRun struct {
 	report  validationOut
 	program *luaProgram
 	rules   []proxyrules.Rules
+	// capabilities are the ones driver.xml declares, which decide the
+	// commands the driver must handle and fuzzing sends.
+	capabilities map[string]proxyrules.Capability
 }
 
 func (v *validationRun) lua() (*luaProgram, error) {
@@ -258,7 +263,11 @@ func (v *validationRun) proxies() error {
 		if err != nil {
 			return err
 		}
-		v.rules, err = validateProxyRules(v.ctx, v.defs, v.cfg, program, &v.report)
+		v.capabilities, err = declaredCapabilities(v.proj)
+		if err != nil {
+			return err
+		}
+		v.rules, err = validateProxyRules(v.ctx, v.defs, v.cfg, program, v.capabilities, &v.report)
 		if err != nil {
 			return err
 		}
@@ -327,7 +336,7 @@ func (v *validationRun) fuzz() error {
 		v.rules = loadProxyRules(v.ctx, v.defs, &v.report)
 	}
 	check := v.report.start(v.p, checkFuzz, "Fuzzing the driver…")
-	if err := runFuzz(v.ctx, v.proj, v.cfg, *v.report.checks.fuzz, v.rules, v.p, &v.report); err != nil {
+	if err := runFuzz(v.ctx, v.proj, v.cfg, *v.report.checks.fuzz, proxyrules.Reachable(v.rules, v.capabilities), v.p, &v.report); err != nil {
 		return err
 	}
 	check.finish(fuzzDetail(v.report.Fuzz))
@@ -404,6 +413,24 @@ func readDriverXML(proj project.Project) (string, []byte, error) {
 		return "", nil, err
 	}
 	return filepath.ToSlash(relative), xml, nil
+}
+
+// declaredCapabilities reads the capabilities driver.xml declares, by
+// lower-case name, with where each is declared.
+func declaredCapabilities(proj project.Project) (map[string]proxyrules.Capability, error) {
+	xmlFile, xml, err := readDriverXML(proj)
+	if err != nil {
+		return nil, err
+	}
+	caps, err := driverxml.ReadCapabilities(xml)
+	if err != nil {
+		return nil, clierr.WithCode(clierr.Wrap(err, "invalid driver.xml", "check the XML syntax"), codeInvalidConfig)
+	}
+	declared := make(map[string]proxyrules.Capability, len(caps))
+	for _, c := range caps {
+		declared[strings.ToLower(c.Name)] = proxyrules.Capability{Value: c.Value, File: xmlFile, Line: c.Line, Children: c.Children}
+	}
+	return declared, nil
 }
 
 // validateProxies reads the proxies driver.xml declares, which the proxy

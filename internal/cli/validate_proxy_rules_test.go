@@ -30,9 +30,10 @@ func testAPIVersions(t *testing.T) c4api.VersionTable {
 }
 
 const lockRulesFixture = `{"proxy":"lock","title":"Lock","source":{"url":"https://docs.example/lock","revision":"abc"},
-"commands":[{"name":"LOCK","url":"https://docs.example/lock#lock","params":[],"required":true},
-            {"name":"UNLOCK","url":"https://docs.example/lock#unlock","params":[],"required":true},
-            {"name":"SET_AUTO_LOCK_SECONDS","url":"https://docs.example/lock#auto","params":[{"name":"SECONDS","required":false}]}],
+"commands":[{"name":"LOCK","url":"https://docs.example/lock#lock","params":[]},
+            {"name":"UNLOCK","url":"https://docs.example/lock#unlock","params":[]},
+            {"name":"SET_AUTO_LOCK_SECONDS","url":"https://docs.example/lock#auto","params":[{"name":"SECONDS","required":false}],
+             "capabilities":[{"capability":"auto_lock_time_values","kind":"values","evidence":"SECONDS: From: <auto_lock_time_values> capability."}]}],
 "notifications":[{"name":"LOCK_STATUS_CHANGED","url":"https://docs.example/lock#status","params":[{"name":"LOCK_STATUS","required":true},{"name":"MANUAL","required":false}]}]}`
 
 // stubDefinitions serves Control4 definitions with the lock rules, counting
@@ -104,7 +105,8 @@ func TestValidateChecksProxyCommandsAndNotifications(t *testing.T) {
 	t.Setenv("DRIVERFORGE_OUTPUT", "json")
 	dir := writeBuildableProject(t)
 	writeCompatibilityFixture(t, dir, "3.3.0", []string{"lock", "relay"})
-	xml := strings.Replace(xmlV1, "<devicedata>", `<devicedata><proxies qty="2"><proxy>lock</proxy><proxy>relay</proxy></proxies>`, 1)
+	xml := strings.Replace(xmlV1, "<devicedata>", `<devicedata><proxies qty="2"><proxy>lock</proxy><proxy>relay</proxy></proxies>
+<capabilities><auto_lock_time_values>10,30</auto_lock_time_values></capabilities>`, 1)
 	writeTemplateFixture(t, dir, "src/driver.xml", xml)
 	writeTemplateFixture(t, dir, "src/driver.lua", `PRX_CMD = {}
 function PRX_CMD.LOCK() end
@@ -127,9 +129,14 @@ C4:SendToProxy(5001, "BATTERY", {}) -- driverforge:ignore-proxy
 			got[list+":"+issue["code"].(string)] = issue
 		}
 	}
+	// UNLOCK is unhandled too, but no capability brings it: only what a
+	// declared capability promises is a finding, reported where it's declared.
 	unhandled := got["warnings:proxy_command_unhandled"]
-	if unhandled["name"] != "UNLOCK" || unhandled["url"] != "https://docs.example/lock#unlock" || unhandled["proxy"] != "lock" {
-		t.Errorf("unhandled command = %v", unhandled)
+	want := map[string]any{"name": "SET_AUTO_LOCK_SECONDS", "url": "https://docs.example/lock#auto", "proxy": "lock", "file": "src/driver.xml", "line": float64(2)}
+	for key, value := range want {
+		if unhandled[key] != value {
+			t.Errorf("unhandled command %s = %v, want %v", key, unhandled[key], value)
+		}
 	}
 	if missing := got["warnings:proxy_notification_param_missing"]; missing["line"] != float64(7) || missing["file"] != "src/driver.lua" {
 		t.Errorf("missing param = %v", missing)

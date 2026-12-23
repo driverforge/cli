@@ -136,3 +136,29 @@ func (n *Node) Attr(name string) (string, bool) {
 	}
 	return "", false
 }
+
+// Capability is an element of driver.xml's <capabilities>: what the driver
+// tells its proxy it can do.
+type Capability struct {
+	Name     string
+	Value    string // the element's text, trimmed
+	Line     int
+	Children int // child elements, for a capability that holds a structure
+}
+
+// ReadCapabilities returns the capabilities driver.xml declares, in order.
+func ReadCapabilities(src []byte) ([]Capability, error) {
+	root, err := ParseTree(src)
+	if err != nil {
+		return nil, err
+	}
+	var caps []Capability
+	declared := root.Child("capabilities")
+	if declared == nil {
+		return nil, nil
+	}
+	for _, node := range declared.Children {
+		caps = append(caps, Capability{Name: node.Name, Value: node.Text, Line: node.Line, Children: len(node.Children)})
+	}
+	return caps, nil
+}
