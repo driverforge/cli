@@ -98,6 +98,25 @@ func scopeInputs(f scopeFlags) scopeFlags {
 // naming the flag or variable that settles it.
 func resolveScope(ctx context.Context, api *driverforgeapi.Client, f scopeFlags, withDevice bool) (*telemetryScope, error) {
 	in := scopeInputs(f)
+	s, err := resolveProjectScope(ctx, api, in)
+	if err != nil {
+		return nil, err
+	}
+	if s.devices, err = api.ListDevices(ctx, s.org.ID); err != nil {
+		return nil, err
+	}
+	if withDevice {
+		if s.device, err = resolveScopeDevice(s.devices, s.org.ID, in.device); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.resolveVersion(ctx, api, in.version); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func resolveProjectScope(ctx context.Context, api *driverforgeapi.Client, in scopeFlags) (*telemetryScope, error) {
 	if in.org == "" {
 		if cur, err := orgctx.Current(); err == nil {
 			in.org = cur.ID
@@ -138,17 +157,6 @@ func resolveScope(ctx context.Context, api *driverforgeapi.Client, f scopeFlags,
 		}
 	}
 
-	if s.devices, err = api.ListDevices(ctx, s.org.ID); err != nil {
-		return nil, err
-	}
-	if withDevice {
-		if s.device, err = resolveScopeDevice(s.devices, s.org.ID, in.device); err != nil {
-			return nil, err
-		}
-	}
-	if err := s.resolveVersion(ctx, api, in.version); err != nil {
-		return nil, err
-	}
 	return s, nil
 }
 

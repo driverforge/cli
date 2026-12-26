@@ -94,6 +94,10 @@ func TestBridgeRelaysForwardedTelemetry(t *testing.T) {
 			`{"v":1,"type":"forward_log","level":"INFO","args":["hello"],"argc":1}`,
 			[]string{`"type":"log"`, `"level":"INFO"`, `"args":["hello"]`},
 		},
+		"invocation log": {
+			`{"v":1,"type":"forward_log","level":"INFO","args":["hello"],"argc":1,"traceId":"abc"}`,
+			[]string{`"type":"log"`, `"traceId":"abc"`},
+		},
 		"error": {
 			`{"v":1,"type":"forward_error","error":"boom","name":"ExecuteCommand","trace":{"schemaVersion":1,"frames":[]}}`,
 			[]string{`"type":"error"`, `"error":"boom"`, `"name":"ExecuteCommand"`, `"trace":{"schemaVersion":1,"frames":[]}`},

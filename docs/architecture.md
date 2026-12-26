@@ -344,6 +344,14 @@ bridge between them. Callbacks are one-way because a driver cannot block on
 its own event loop; `C4` calls are synchronous from the local driver's point
 of view because only the laptop waits.
 
+`driverforge call` and `set` reach local code the same way. The agent delivers
+the signed invocation to the stub, whose SDK verifies it and passes it on with
+its trace ID. That SDK is the project's vendored copy, the one `deploy` ships.
+The event is recorded when the local runtime answers, so it carries the
+function's real result, its error, or "not implemented" when the local driver
+doesn't define the function. A `set` changes the property on the controller
+and sends only `OnPropertyChanged` to local code.
+
 Each `C4` call costs a round trip, so the path matters. Once the stub is up,
 the CLI opens a **LAN relay** through the agent when it advertises
 `remote4-relay`: an upgraded connection to the deploy server (same pin, same

@@ -33,6 +33,7 @@ func newDeployCmd() *cobra.Command {
 		selectFlag    bool
 		refreshFlag   bool
 		forceFlag     bool
+		install       = installAnswers{offered: true}
 	)
 	cmd := &cobra.Command{
 		Use:   "deploy",
@@ -46,9 +47,9 @@ func newDeployCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return runDeploy(cmd.Context(), cmd.OutOrStdout(), res.C4zPath, res.ArtifactName, deviceFlag, selectFlag, deployPolicy{refresh: refreshFlag, force: forceFlag})
+				return runDeploy(cmd.Context(), cmd.OutOrStdout(), res.C4zPath, res.ArtifactName, deviceFlag, selectFlag, deployPolicy{refresh: refreshFlag, force: forceFlag, install: install})
 			}
-			return runDeployFramed(cmd, configuration, deviceFlag, selectFlag, deployPolicy{refresh: refreshFlag, force: forceFlag})
+			return runDeployFramed(cmd, configuration, deviceFlag, selectFlag, deployPolicy{refresh: refreshFlag, force: forceFlag, install: install})
 		},
 	}
 	cmd.Flags().StringVarP(&configuration, "configuration", "c", "", "build configuration to build and deploy")
@@ -56,6 +57,9 @@ func newDeployCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&selectFlag, "select", false, "re-select the target device before deploying")
 	cmd.Flags().BoolVar(&refreshFlag, "refresh-navigators", false, "refresh navigators even when driver.xml didn't change (they refresh automatically when it did)")
 	cmd.Flags().BoolVar(&forceFlag, "force", false, "deploy even when the controller does not meet the driver OS minimum")
+	cmd.Flags().StringVar(&install.location, "location", "", "on a first deploy, the room to add the driver to (its name, path or id)")
+	cmd.Flags().StringVar(&install.name, "name", "", "on a first deploy, the name for the installed driver (default: driver.xml's name)")
+	cmd.Flags().StringVar(&install.properties, "properties", "", `on a first deploy, the properties to set, as a JSON object such as '{"Volume Limit": "80"}'`)
 	addNoChecksFlag(cmd)
 	return cmd
 }
@@ -160,14 +164,10 @@ func runDeployToDevice(ctx context.Context, out io.Writer, dev orgctx.Device, c4
 
 	state, err := runDeployPlain(dctx, out, cl, dev, filename, hash, f, optIn, h.AgentVersion, localVersion)
 	if err != nil {
-		// First deploy: the driver isn't in the director's project yet. If the
-		// agent can bootstrap and we're interactive, offer the install wizard
-		// instead of failing. (Uses the parent ctx, not the deploy timeout — the
-		// wizard waits on the user.)
-		if ui.Interactive(flagNoTUI) && agent.Code(err) == agent.CodeNotInProject && h.Supports(agent.CapabilityBootstrap) {
-			return runBootstrap(ctx, out, cl, dev, c4zPath, filename, hash, localVersion)
+		fi := firstInstall{cl: cl, health: h, dev: dev, answers: policy.install, c4zPath: c4zPath, filename: filename, hash: hash, localVersion: localVersion}
+		if state, err = fi.plain(ctx, dctx, out, err); err != nil || state == "" {
+			return err
 		}
-		return err
 	}
 	// Record the sync baseline only when the restart was CONFIRMED — an
 	// unconfirmed deploy means the old (structurally different) driver may still
@@ -307,20 +307,10 @@ func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, config
 		localVersion := driverVersionFromC4z(res.C4zPath)
 		terminal, err := deployStreamInFrame(dctx, f, cl, dev, filename, hash, body, optIn, h.AgentVersion, localVersion)
 		if err != nil {
-			// First deploy: the driver isn't in the director's project yet. If the
-			// agent can bootstrap, end the frame amber and run the install wizard
-			// after it (the wizard drives its own prompts and waits on the user, so
-			// it uses the parent ctx, not the deploy timeout). Structured output
-			// has nobody to answer the wizard, so it reports the condition.
-			if !structured() && agent.Code(err) == agent.CodeNotInProject && h.Supports(agent.CapabilityBootstrap) {
-				f.Warnf("the driver isn't in the project on %s yet", dev.Name)
-				f.Step("First-install setup required")
-				bootstrap = func(ctx context.Context) error {
-					return runBootstrap(ctx, out, cl, dev, res.C4zPath, filename, hash, localVersion)
-				}
-				return nil
+			fi := firstInstall{cl: cl, health: h, dev: dev, answers: policy.install, c4zPath: res.C4zPath, filename: filename, hash: hash, localVersion: localVersion}
+			if terminal, bootstrap, err = fi.inFrame(dctx, f, out, err); err != nil || bootstrap != nil {
+				return err
 			}
-			return err
 		}
 		shipped.State, shipped.Version, shipped.ReportURL = string(terminal.State), optional(terminal.Version), optional(terminal.ReportURL)
 		if deployConfirmed(terminal.State) {
@@ -343,85 +333,6 @@ func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, config
 		return shipped, bootstrap(ctx)
 	}
 	return shipped, nil
-}
-
-// deployStreamInFrame streams the deploy reporting progress into the frame.
-// The spinner line always carries a present-tense "what's happening now" label
-// derived from the deploy state — the agent's Step strings describe the state
-// just reached ("driver written to controller") and belong in the log, not on
-// a spinner. The terminal event maps to the same outcomes the plain path uses
-// — a failure error, an amber warning for confirmed-with-errors / unconfirmed,
-// or the deployed-version success label. It returns the terminal event, its
-// Version resolved to the version now running.
-func deployStreamInFrame(ctx context.Context, f ui.Progress, cl *agent.Client, dev orgctx.Device, filename, hash string, body io.Reader, optIn bool, oldAgentVersion, localVersion string) (agent.DeployEvent, error) {
-	f.Step("Uploading the driver…")
-	var lastStep string
-	terminal, sErr := streamDeploy(ctx, cl, dev, filename, hash, "", body, optIn, oldAgentVersion, func(e agent.DeployEvent) {
-		if e.Terminal {
-			return
-		}
-		lastStep = e.Step
-		f.Logf("→ %s", e.Step)
-		f.Step(deployStateLabel(e))
-	})
-	if sErr != nil {
-		return agent.DeployEvent{}, friendlyDeployErr(dev, sErr)
-	}
-	// The terminal event's Step carries the resolution text for the in-flight
-	// step (mirroring DeployModel.resolveLast).
-	resolved := firstNonEmpty(terminal.Step, lastStep)
-	version := firstNonEmpty(terminal.Version, localVersion)
-	terminal.Version = version
-	switch terminal.State {
-	case agent.StateFailed:
-		if resolved != "" {
-			f.Logf("✗ %s", resolved)
-		}
-		return terminal, deployFailErr(terminal)
-	case agent.StateConfirmedWithErrors:
-		if resolved != "" {
-			f.Logf("✓ %s", resolved)
-		}
-		f.Warnf("%s", firstNonEmpty(terminal.Error, "the driver's init handler reported an error"))
-		if terminal.ReportURL != "" {
-			f.Logf("→ %s", terminal.ReportURL)
-		}
-		f.Row("version", version)
-		f.Step(deployedLabel(version))
-		return terminal, nil
-	case agent.StateUnconfirmed:
-		if resolved != "" {
-			f.Logf("⚠ %s", resolved)
-		}
-		f.Warnf("%s", firstNonEmpty(terminal.Hint, "couldn't confirm the restart — check the controller"))
-		f.Step("Deployed (unconfirmed)")
-		return terminal, nil
-	default: // confirmed (and any unexpected terminal) → success
-		if resolved != "" {
-			f.Logf("✓ %s", resolved)
-		}
-		f.Row("version", version)
-		f.Step(deployedLabel(version))
-		return terminal, nil
-	}
-}
-
-// deployStateLabel maps a non-terminal deploy state to the present-tense
-// in-progress label the frame's spinner line shows while that state is
-// current. Branching is on State (the contract), never on Step (a display
-// string); an unrecognised state falls back to the agent's wording.
-func deployStateLabel(e agent.DeployEvent) string {
-	switch e.State {
-	case agent.StateStaged:
-		// The driver's bytes are on the controller; Director's reinstall is next.
-		return "Waiting for Director…"
-	case agent.StateReinstalling:
-		return "Reinstalling the driver…"
-	case agent.StateRestarting:
-		return "Restarting the driver…"
-	default:
-		return e.Step
-	}
 }
 
 // deployedLabel is the frame's resolved step line for a completed deploy.
@@ -458,84 +369,6 @@ func runDeployProgram(ctx context.Context, dev orgctx.Device, action, localVersi
 		return m.TermState(), classifyDeployRunErr(dev, m.Err())
 	}
 	return m.TermState(), nil
-}
-
-// runDeployPlain streams the deploy as plain lines for non-interactive output.
-// It returns the terminal deploy state (for baseline decisions) alongside any
-// error.
-func runDeployPlain(ctx context.Context, out io.Writer, cl *agent.Client, dev orgctx.Device, filename, hash string, body io.Reader, optIn bool, oldAgentVersion, localVersion string) (agent.DeployState, error) {
-	fmt.Fprintf(out, "\nDeploying %s to %s…\n", filename, dev.Name)
-	terminal, sErr := streamDeploy(ctx, cl, dev, filename, hash, "", body, optIn, oldAgentVersion, ui.DeployPlain(out))
-	if sErr != nil {
-		return "", friendlyDeployErr(dev, sErr)
-	}
-	version := firstNonEmpty(terminal.Version, localVersion)
-	switch terminal.State {
-	case agent.StateFailed:
-		return terminal.State, deployFailErr(terminal)
-	case agent.StateConfirmedWithErrors:
-		fmt.Fprintf(out, "  ⚠ %s\n", firstNonEmpty(terminal.Error, "the driver's init handler reported an error"))
-		if terminal.ReportURL != "" {
-			fmt.Fprintln(out, "    Deployment report:")
-			fmt.Fprintf(out, "    %s\n", terminal.ReportURL)
-		}
-		ui.PrintDeploySummaryPlain(out, version)
-	case agent.StateUnconfirmed:
-		fmt.Fprintf(out, "  ⚠ %s\n", firstNonEmpty(terminal.Hint, "couldn't confirm the restart — check the controller"))
-	default:
-		ui.PrintDeploySummaryPlain(out, version)
-	}
-	return terminal.State, nil
-}
-
-// streamDeploy runs the streamed deploy and, for a self-deploy (the agent
-// reinstalls itself and can't observe its own restart), resolves the terminal by
-// polling GET /healthz until the agent's reported version changes.
-func streamDeploy(ctx context.Context, cl *agent.Client, dev orgctx.Device, filename, hash, sha string, body io.Reader, optIn bool, oldAgentVersion string, onEvent func(agent.DeployEvent)) (agent.DeployEvent, error) {
-	_, terminal, err := cl.DeployStream(ctx, filename, hash, sha, body, optIn, onEvent)
-	if err != nil {
-		return agent.DeployEvent{}, err
-	}
-	if terminal.Reason == agent.ReasonSelfDeploy {
-		if onEvent != nil { // DeployStream documents onEvent may be nil
-			onEvent(agent.DeployEvent{State: agent.StateRestarting, Step: "agent restarting (self-deploy)"})
-		}
-		terminal = resolveSelfDeploy(ctx, cl, dev, oldAgentVersion)
-	}
-	return terminal, nil
-}
-
-// resolveSelfDeploy polls /healthz until the agent's version flips (the deployed
-// build came up) or the poll window elapses.
-func resolveSelfDeploy(ctx context.Context, cl *agent.Client, dev orgctx.Device, oldAgentVersion string) agent.DeployEvent {
-	ctx, cancel := context.WithTimeout(ctx, selfDeployPollTimeout)
-	defer cancel()
-	certificateMismatch := false
-	for {
-		var h agent.Health
-		var err error
-		cl, h, err = healthWithPinRecovery(ctx, cl, dev)
-		if err == nil {
-			certificateMismatch = false
-		} else if errors.Is(err, agent.ErrKeyMismatch) {
-			certificateMismatch = true
-		}
-		if err == nil && h.AgentVersion != "" && h.AgentVersion != oldAgentVersion {
-			return agent.DeployEvent{State: agent.StateConfirmed, Step: "agent restarted", Version: h.AgentVersion, Terminal: true}
-		}
-		if ctx.Err() != nil {
-			if certificateMismatch {
-				return agent.DeployEvent{State: agent.StateUnconfirmed, Step: "agent certificate could not be verified",
-					Hint: "the driver was written, but the agent's TLS certificate does not match its registered fingerprint — restart could not be confirmed", Terminal: true}
-			}
-			return agent.DeployEvent{State: agent.StateUnconfirmed, Step: "agent didn't report back in time",
-				Hint: "the agent is restarting — re-check shortly", Terminal: true}
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(selfDeployPollInterval):
-		}
-	}
 }
 
 // deployDoneMsg maps the stream outcome to the TUI's terminal message.

@@ -91,11 +91,103 @@ group is found however long ago it last occurred.
 The `payload_truncated` warning lists a ready-to-run `get` command for each entry
 it cut.
 
+## call, set, state
+
+Each talks to one installed driver through the Anvil agent on the controller:
+by default the project's driver and its one instance. Under `driverforge run`
+they reach your local code.
+
+| Flag | Meaning |
+| --- | --- |
+| `-c`, `--configuration` | The configuration the driver was deployed with, which names its file |
+| `--driver` | Another installed driver's filename, including `.c4z`: the `driver` field of any telemetry entry |
+| `--driver-id` | The instance's Control4 device ID, when there's more than one: `instances` from a `driverforge deploy` result, or `deviceId` from `driverforge replay <traceId> --preview`. With several and no flag, the command fails with `input_required` and `details.driver_ids` |
+| `--device` | The controller; defaults to the selected one |
+
+`driverforge call <function> [arguments]` runs a function in the driver: a
+Control4 callback such as ExecuteCommand, ReceivedFromProxy, UIRequest or
+OnTimerExpired, or any global function the driver defines. The arguments are
+one JSON array, passed in order; omit it for none. An argument can't be null.
+
+```sh
+driverforge call ExecuteCommand '["SET_LEVEL",{"LEVEL":"50"}]'
+driverforge call ReceivedFromProxy '[5001,"ON",{}]'
+driverforge call UIRequest '["GET_QUEUE",{}]' --driver <file>.c4z --driver-id <id>
+```
+
+For a Control4 callback it runs the driver's own handler, so
+`call OnDriverLateInit` reruns the driver's late init. A function the driver
+doesn't define is recorded as an event with `payload.implemented: false`. Its return
+value is the event's `payload.result`.
+
+`driverforge set` changes one thing per run, given by a flag, with the new
+value after it:
+
+| Flag | Changes |
+| --- | --- |
+| `--property <name>` | A property, firing OnPropertyChanged. An empty value clears it |
+| `--connection <name>` | The address of a network connection driver.xml declares (`<type>4</type>`), as the Connections tab in Composer does. Name it by its `connectionname` or binding id |
+
+For a connection, the driver calls `C4:SetBindingAddress`, then reconnects
+each port driver.xml marks to auto-connect; the port stays the one driver.xml
+declares. The change is recorded as a `SetBindingAddress` event, and the
+reconnect as the driver's `OnConnectionStatusChanged`. A name driver.xml doesn't declare fails with
+`usage_error` and lists the connections in `details.connections`.
+
+Both return as soon as the agent accepts the request, with
+`{"status": "accepted", "traceId"}`. The callback runs on the controller after
+that: wait for its event with `--correlation-id <traceId>` before reading what
+it did.
+
+`driverforge state` writes the driver's current `properties` and `variables`
+as one JSON document. Secrets are redacted. It needs a driver built with an
+SDK that answers state reads.
+
+## replay
+
+`driverforge replay <traceId>` fires any captured callback again, with the
+arguments it was captured with, on the controller and driver instance that
+recorded it. The trace ID is the event's `id` (and the `correlation_id` of its
+logs and errors). Pass exactly one of:
+
+| Flag | Meaning |
+| --- | --- |
+| `--preview` | Show the target (`controller`, `deviceId`) and the captured arguments (`defaults`). Changes nothing |
+| `--confirm` | Run it. The callback has real effects on the development controller |
+| `--invocation` | With `--confirm`: the edited invocation, as the JSON object `--preview` showed: `{"kind": "call", "name", "args"}`, or `{"kind": "property", "name", "value"}` for a property change. Only the arguments or value may change |
+| `--org`, `--project` | Scope, as above |
+
+It returns `{"status": "queued", "traceId", "replayOf"}`. The new `traceId` is
+the replayed callback's: wait on it as for `call`. The event runs against
+whatever version is installed now, so deploy the code you want to test first
+and read with that version.
+
+## run
+
+`driverforge run` runs the driver's Lua on this machine while a stub on the
+controller forwards every callback to it and carries out its C4 calls. Saving
+a source file reloads it; the next trigger runs the new code. It keeps running
+until stopped, so start it in the background and stop it when done.
+
+| Flag | Meaning |
+| --- | --- |
+| `--device` | The controller to run against |
+| `-c`, `--configuration` | The build configuration to run |
+| `--no-reload` | Don't reload when source files change |
+| `--deploy-on-exit` | When stopped, build and deploy the driver in place of the stub |
+
+The stub stays installed after `run` stops: `driverforge deploy` (or
+`--deploy-on-exit`) puts the real driver back. The stub reports the
+session's logs and events to Anvil unless `run` warns that it has no driver
+token; a session has no version of its own, so read them with
+`--since <marker>`.
+
 ## Around the loop
 
 | Command | Use |
 | --- | --- |
 | `driverforge deploy` | Build and install the driver with a new version, reloading it. The result carries `version` and `state` |
+| `driverforge deploy --location <room> [--name <name>] [--properties '{"Name": "value"}']` | A first deploy: add a driver that isn't in the project yet to a room, without prompts. Without `--location` it fails with `input_required` and lists the rooms in `details.locations` |
 | `driverforge sync` | Hot-swap the Lua without a reload. Same version; OnDriverInit and OnDriverLateInit don't re-run |
 | `driverforge device list` | The org's controllers |
 | `driverforge device select` | Choose the default controller. Interactive: ask the developer to run it, or pass `--device` instead |

@@ -105,6 +105,12 @@ type EventEntry struct {
 	Driver        string          `json:"driver"`
 	DriverVersion string          `json:"driverVersion"`
 	Controller    string          `json:"controller"`
+	// Context is what the SDK knows about the call beyond its arguments,
+	// keyed by kind: "property" holds a property change's name, from and to.
+	Context json.RawMessage `json:"context"`
+	// Implemented is false when the driver doesn't define the function the
+	// event called; nil from a server that doesn't report it.
+	Implemented *bool `json:"implemented"`
 }
 
 // ErrorEntry is one error occurrence. Stacktrace and Args are kept as the
@@ -128,7 +134,7 @@ type ErrorEntry struct {
 
 const (
 	logFields   = `id createdAt level message args argsTruncated traceId eventName driver driverVersion controller`
-	eventFields = `traceId name args result startedAt finishedAt duration status errorId lastLog driver driverVersion controller`
+	eventFields = `traceId name args result startedAt finishedAt duration status errorId lastLog driver driverVersion controller context implemented`
 	errorFields = `id createdAt type value stacktrace args eventName lastLog traceId fingerprint ref driver driverVersion controller`
 	pageFields  = `hasMore cursor totalCount windowMinutes`
 )

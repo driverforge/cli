@@ -91,13 +91,18 @@ const (
 
 	// Commands that can't run without a person.
 	codeInteractiveRequired = "interactive_required"
-	codeNotAvailable        = "not_available"
+
+	// scenario run
+	codeScenarioInvalid = "scenario_invalid"
+	codeScenarioFailed  = "scenario_failed"
+	codeNotAvailable    = "not_available"
 )
 
 // codeExit is the exit status for a code, where it isn't 1.
 var codeExit = map[string]int{
 	codeUsage:             exitUsage,
 	codeInputRequired:     exitUsage,
+	codeScenarioInvalid:   exitUsage,
 	codeAuthRequired:      exitAuth,
 	codeContextUnresolved: exitContext,
 	codeContextAmbiguous:  exitContext,

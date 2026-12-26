@@ -11,6 +11,7 @@ import (
 type deployPolicy struct {
 	refresh bool
 	force   bool
+	install installAnswers // first-install answers; ignored once the driver is in the project
 }
 
 func checkDeployMinimumOS(archive, controllerOS string, force bool) error {

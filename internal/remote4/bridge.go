@@ -157,7 +157,7 @@ func (b *Bridge) fromRuntime(m Message) {
 	case "forward_log":
 		// The driver's log line, already printed locally, on its way to Anvil
 		// through the stub's SDK.
-		b.toStub(Message{Type: "log", Level: m.Level, Args: m.Args, Argc: m.Argc}, "a log line")
+		b.toStub(Message{Type: "log", Level: m.Level, Args: m.Args, Argc: m.Argc, TraceID: m.TraceID}, "a log line")
 	case "forward_error":
 		// The driver's error, already shown locally, on its way to Anvil.
 		b.toStub(Message{Type: "error", Error: m.Error, Name: m.Name, Trace: m.Trace}, "an error")

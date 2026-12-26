@@ -95,7 +95,7 @@ while read line; do
       echo '{"v":1,"type":"c4_call","id":1,"method":"SendToProxy","args":[5001,"ON"],"argc":2}' ;;
     *'"type":"c4_response"'*)
       echo '{"v":1,"type":"print","text":"result received"}'
-      echo '{"v":1,"type":"callback_response","id":7,"name":"ReceivedFromProxy","ok":true,"handled":true}' ;;
+      echo '{"v":1,"type":"callback_response","id":7,"name":"ReceivedFromProxy","ok":true,"handled":true,"traceId":"t1","paramNames":["id"]}' ;;
     *'"type":"shutdown"'*) exit 0 ;;
   esac
 done
@@ -119,7 +119,10 @@ done
 		t.Errorf("ready lost the handler list: %+v", e.Message)
 	}
 
-	broker.Deliver(Topic("user-1", "sess-1", TopicCallback), []byte(`{"v":1,"id":7,"name":"ReceivedFromProxy","args":[5001,"ON",{}],"argc":3}`))
+	broker.Deliver(Topic("user-1", "sess-1", TopicCallback), []byte(`{"v":1,"id":7,"name":"ReceivedFromProxy","args":[5001,"ON",{}],"argc":3,"traceId":"t1"}`))
+	if e := collect(t, b.Events(), EventCallback, 2*time.Second); e.Message.TraceID != "t1" {
+		t.Errorf("callback lost its trace ID: %+v", e.Message)
+	}
 	call := collect(t, b.Events(), EventC4Call, 2*time.Second)
 	if call.Message.Method != "SendToProxy" {
 		t.Fatalf("c4_call not relayed: %+v", call.Message)
@@ -142,8 +145,8 @@ done
 		t.Errorf("print not relayed: %+v", e.Message)
 	}
 	collect(t, b.Events(), EventCallbackResult, 2*time.Second)
-	if lastPublished(broker, Topic("user-1", "sess-1", TopicCallbackResponse)) == nil {
-		t.Error("callback_response not published")
+	if resp := lastPublished(broker, Topic("user-1", "sess-1", TopicCallbackResponse)); !strings.Contains(string(resp), `"traceId":"t1"`) || !strings.Contains(string(resp), `"paramNames":["id"]`) {
+		t.Errorf("callback_response not published with its trace ID: %s", resp)
 	}
 
 	if err := b.SendToken("jwt-2"); err != nil {

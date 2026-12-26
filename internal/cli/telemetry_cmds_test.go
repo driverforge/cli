@@ -94,6 +94,11 @@ func (g *fakeGraph) handler(t *testing.T) http.HandlerFunc {
 // empty directory to run from (not a driver repo).
 func telemetryEnv(t *testing.T, g *fakeGraph) string {
 	t.Helper()
+	return telemetryEnvWithHandler(t, g.handler(t))
+}
+
+func telemetryEnvWithHandler(t *testing.T, handler http.Handler) string {
+	t.Helper()
 	isolateConfig(t)
 	t.Setenv("DRIVERFORGE_CREDENTIALS_BACKEND", "file")
 	t.Setenv("DRIVERFORGE_AUTH_URL", "https://auth.example.test")
@@ -105,7 +110,7 @@ func telemetryEnv(t *testing.T, g *fakeGraph) string {
 	if err := auth.Save(auth.Credentials{AccessToken: "tok", Expiry: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(g.handler(t))
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	t.Setenv("DRIVERFORGE_GRAPH_URL", srv.URL)
 	return t.TempDir()

@@ -3,7 +3,7 @@
 -- callbacks the CLI relays from the controller, and proxies every `C4` call
 -- back through the CLI. Protocol: docs/remote4-protocol.md "CLI ↔ runtime".
 --
---   lua runtime.lua --src <dir> [--entry driver.lua] [--config <name>]
+--   lua runtime.lua --src <dir> [--entry driver.lua] [--config <name>] [--config-value <key>=<value>]...
 --                   [--mobdebug host:port]
 --
 -- stdin  : JSON lines from the CLI (callback, c4_response, reload, shutdown)
@@ -28,6 +28,13 @@ do
         if a == '--src' then opts.src = args[i + 1]; i = i + 2
         elseif a == '--entry' then opts.entry = args[i + 1]; i = i + 2
         elseif a == '--config' then opts.config = args[i + 1]; i = i + 2
+        elseif a == '--config-value' then
+            local key, value = (args[i + 1] or ''):match('^([^=]+)=(.*)$')
+            if key then
+                opts.configValues = opts.configValues or {}
+                opts.configValues[key] = value
+            end
+            i = i + 2
         elseif a == '--modules' then opts.modules = args[i + 1]; i = i + 2
         elseif a == '--mobdebug' then opts.mobdebug = args[i + 1] or 'localhost:8172'; i = i + 2
         else i = i + 1 end
@@ -287,6 +294,25 @@ table.insert(searchers, 2, function(name)
     return nil
 end)
 
+-- loadConfig loads a config override with its ${mock.<name>.host}
+-- placeholders filled, as `driverforge build` fills them. The chunk keeps the
+-- file's name, so errors and breakpoints still point at it.
+local function loadConfig(path)
+    if not opts.configValues then return loadfile(path) end
+    local f, err = io.open(path, 'rb')
+    if not f then return nil, err end
+    local text = f:read('*a')
+    f:close()
+    local missing
+    text = text:gsub('%${(mock%.[%a_][%w_]*%.host)}', function(name)
+        local value = opts.configValues[name]
+        if value == nil then missing = missing or name; return nil end
+        return value
+    end)
+    if missing then return nil, path .. ': ${' .. missing .. '} has no value' end
+    return (loadstring or load)(text, '@' .. path)
+end
+
 -- `driverforge build` swaps config.<configuration>.lua in as config.lua; do
 -- the same here so the driver sees the configuration it was asked to debug.
 local function installConfigMapping()
@@ -296,7 +322,7 @@ local function installConfigMapping()
     local candidate = opts.src .. '/config.' .. opts.config .. '.lua'
     if fileExists(candidate) then
         package.preload['config'] = function(...)
-            local chunk, err = loadfile(candidate)
+            local chunk, err = loadConfig(candidate)
             if not chunk then error(err, 0) end
             projectModules['config'] = true
             return chunk(...)
@@ -332,6 +358,10 @@ end
 -- `Driverforge = Driverforge or {...}`, so this stand-in survives its load.
 local LOG_LEVELS = { 'fatal', 'error', 'warn', 'info', 'debug', 'trace' }
 
+-- The trace ID of the call running now, if the stub's SDK records it: its
+-- log lines carry it, so the SDK keeps them under its event.
+local currentTraceId
+
 local function wrapLogger(logger, logMap)
     if type(logger) ~= 'table' or logger._remote4Wrapped then return end
     for _, level in ipairs(LOG_LEVELS) do
@@ -348,7 +378,10 @@ local function wrapLogger(logger, logMap)
                 -- Colon (`Log:Info(x)`) and dot (`Log.Info(x)`) call styles.
                 local args = self == logger and pack(...) or pack(self, ...)
                 local ok, encoded = pcall(encodeList, args)
-                if ok then emit({ type = 'forward_log', level = levelName, args = encoded, argc = args.n }) end
+                if ok then
+                    emit({ type = 'forward_log', level = levelName, args = encoded, argc = args.n,
+                        traceId = currentTraceId })
+                end
                 return original(self, ...)
             end
         end
@@ -404,9 +437,10 @@ local function forwardError(message, trace, eventName)
     emit({ type = 'forward_error', error = tostring(message), name = eventName, trace = trace })
 end
 
--- protect runs fn under xpcall, forwarding any error it raises with its trace.
--- Returns xpcall's results; the error value is the traceback, as before.
-local function protect(eventName, fn, ...)
+-- run calls fn under xpcall. Returns xpcall's results (the error value is
+-- the traceback) and, when it failed, { message, trace }: the error as raised
+-- and its structured trace.
+local function run(fn, ...)
     local args = pack(...)
     local caught
     local function onError(err)
@@ -418,6 +452,12 @@ local function protect(eventName, fn, ...)
     watchDiagnostics()
     local results = pack(xpcall(function() return fn(unpack(args, 1, args.n)) end, onError))
     firstExceptionTrace = nil
+    return results, caught
+end
+
+-- protect is run, forwarding any error with its trace.
+local function protect(eventName, fn, ...)
+    local results, caught = run(fn, ...)
     if not results[1] and caught then forwardError(caught.message, caught.trace, eventName) end
     return results
 end
@@ -491,6 +531,27 @@ local function installContext(ctx)
     if type(ctx.persist) == 'table' then PersistData = stripN(decodeValue(ctx.persist)) end
 end
 
+-- The parameter names of the function a call ran, as the SDK reads them on
+-- the controller, so its event names its arguments the same way. A callback
+-- global here is the driver's own SDK's wrapper, which takes `...`; the SDK
+-- keeps the driver's handler in EventHandlers, and the names are read off that.
+local function parameterNames(fn, name)
+    local client = package.loaded['client']
+    local own = type(client) == 'table' and type(client.EventHandlers) == 'table' and client.EventHandlers[name]
+    if type(own) == 'function' then fn = own end
+    local names = {}
+    for i = 1, 64 do
+        local ok, name = pcall(debug.getlocal, fn, i)
+        if not ok or type(name) ~= 'string' or name:sub(1, 1) == '(' then break end
+        names[i] = name
+    end
+    if #names > 0 then return { n = #names, unpack(names) } end
+end
+
+-- A callback the stub forwarded. One with a traceId (an invocation such as
+-- driverforge call, or a callback when the stub has its SDK) is recorded by
+-- the stub's SDK from the answer, so its error comes back in the answer, with
+-- its trace, instead of being reported separately.
 local function dispatch(msg)
     installContext(msg.ctx)
     local fn
@@ -499,24 +560,40 @@ local function dispatch(msg)
     else
         fn = rawget(_G, msg.name)
     end
+    local function respond(fields)
+        fields.type, fields.id, fields.name, fields.traceId = 'callback_response', msg.id, msg.name, msg.traceId
+        if msg.traceId and fields.handled ~= false then fields.paramNames = parameterNames(fn, msg.name) end
+        emit(fields)
+    end
     if type(fn) ~= 'function' then
-        emit({ type = 'callback_response', id = msg.id, name = msg.name, ok = true, handled = false })
+        respond({ ok = true, handled = false })
         return
     end
     local args = decodeList(msg.args, msg.argc)
     wrapCaptureError()
-    local results = protect(msg.name ~= '__fn' and msg.name or nil, fn, unpack(args, 1, args.n))
+    local results, caught
+    if msg.traceId then
+        currentTraceId = msg.traceId
+        results, caught = run(fn, unpack(args, 1, args.n))
+        currentTraceId = nil
+    else
+        results = protect(msg.name ~= '__fn' and msg.name or nil, fn, unpack(args, 1, args.n))
+    end
     if not results[1] then
-        emit({ type = 'callback_response', id = msg.id, name = msg.name, ok = false, error = tostring(results[2]) })
+        if msg.traceId and caught then
+            respond({ ok = false, error = tostring(caught.message), trace = caught.trace })
+        else
+            respond({ ok = false, error = tostring(results[2]) })
+        end
         return
     end
     local out = pack(unpack(results, 2, results.n))
     local okEncode, encoded = pcall(encodeList, out)
     if not okEncode then
-        emit({ type = 'callback_response', id = msg.id, name = msg.name, ok = true, handled = true, argc = 0 })
+        respond({ ok = true, handled = true, argc = 0 })
         return
     end
-    emit({ type = 'callback_response', id = msg.id, name = msg.name, ok = true, handled = true, results = encoded, argc = out.n })
+    respond({ ok = true, handled = true, results = encoded, argc = out.n })
 end
 
 local function reload()

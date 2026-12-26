@@ -46,6 +46,12 @@ after the handler's parameters), `result`, `status` and `duration_ms`. That cove
 `OnConnectionStatusChanged`, `UIRequest`, `OnDriverLateInit` and the rest of the
 Control4 entry points. Read them with `driverforge events --name <callback>`.
 
+An `OnPropertyChanged` event also carries `payload.context.property`: the
+property's `name`, the value it changed `from` (absent when the SDK never saw the old value)
+and the value it changed `to`.
+A property whose name looks secret (password, token, key, PIN and the like)
+reads `[redacted]` for both. No log line is needed to see a setting change.
+
 A handler is wrapped only if the driver defines it **before** it requires the SDK.
 A handler defined afterwards replaces the wrapper and goes dark.
 

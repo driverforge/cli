@@ -129,3 +129,28 @@ and the exit status is 3. When the controller isn't reporting, the error's
 `confirmed_with_errors` (the driver came up but its init threw) or `unconfirmed`
 (no ready signal from the driver in time). Failures include `build_failed`,
 `agent_unreachable`, `deploy_failed` and `deploy_timed_out`.
+
+## call, set, replay, state
+
+`driverforge call` and `driverforge set` write `{"status": "accepted",
+"traceId"}` once the agent has accepted the callback for delivery.
+`driverforge replay <traceId> --confirm` writes `{"status": "queued",
+"traceId", "replayOf"}`. In each, `traceId` is the new callback's trace ID:
+its event's `id` and the `correlation_id` of everything it logs or raises.
+
+`driverforge replay <traceId> --preview` writes `{"controller", "deviceId",
+"defaults"}`: the controller and driver instance the event ran on, and the
+invocation a replay sends unless `--invocation` replaces it:
+`{"kind": "call", "name", "args"}`, or `{"kind": "property", "name", "value"}`
+for a property change.
+
+`driverforge state` writes `{"properties", "variables"}`, as the driver holds
+them now, with secrets redacted.
+
+Failures specific to these commands:
+
+| Code | Meaning |
+| --- | --- |
+| `not_installed` | No driver with that `--driver` filename and `--driver-id` on the controller |
+| `driver_state_timeout` | The driver didn't answer a state read; its SDK may be too old to support one |
+| `agent_out_of_date` | The controller's Anvil agent doesn't support the command yet |

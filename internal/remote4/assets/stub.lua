@@ -66,6 +66,12 @@ local RELAY_COMMAND = 'REMOTE4_RELAY'
 -- c4_call results kept for a resend: when the relay drops mid-call the CLI
 -- repeats the call over the broker, and it must not run twice.
 local MAX_CACHED_RESPONSES = 32
+-- Calls waiting for the developer machine's answer, so the SDK can record
+-- each one's event with its real result: invocations (driverforge call, set)
+-- and the driver's callbacks. One unanswered for this long is dropped: the
+-- session moved on without it.
+local MAX_PENDING_INVOCATIONS = 256
+local INVOCATION_TTL_SECONDS = 120
 
 Log = Log or {}
 for _, level in ipairs({ 'Trace', 'Debug', 'Info', 'Warn', 'Error' }) do
@@ -86,6 +92,7 @@ local state = {
     relay = nil,          -- { agent = deviceId } while the agent relays for us
     responses = {},       -- c4_call id -> its c4_response
     responseOrder = {},
+    invocations = {},     -- traceId -> { call, expires } the SDK records once answered
 }
 
 local function topic(name)
@@ -251,10 +258,14 @@ end
 
 -- Forwards a Director callback (or a function-handle invocation when name is
 -- "__fn" and the first vararg is the handle). Never waits for a reply.
+local function callbackMessage(name, traceId)
+    state.nextCallback = state.nextCallback + 1
+    return { id = state.nextCallback, name = name, ctx = snapshot(), traceId = traceId }
+end
+
 forward = function(name, ...)
     if state.ended then return end
-    state.nextCallback = state.nextCallback + 1
-    local msg = { id = state.nextCallback, name = name, ctx = snapshot() }
+    local msg = callbackMessage(name)
     local args = pack(...)
     if name == '__fn' then
         msg.fn = args[1]
@@ -263,6 +274,31 @@ forward = function(name, ...)
     msg.args = encodeList(args)
     msg.argc = args.n
     publish('callback', msg)
+end
+
+-- A call from the SDK (see its forwardInvocation): a verified invocation, or
+-- one of the driver's callbacks. Sent to the developer machine with its trace
+-- ID so the answer can complete the SDK's event. Sent from a timer: the agent
+-- may still be delivering an invocation, and relaying straight back to it
+-- from here would hang it.
+local function forwardInvocation(call)
+    if state.ended then return end
+    local now, count, oldest = os.time(), 0, nil
+    for traceId, pending in pairs(state.invocations) do
+        if pending.expires < now then
+            state.invocations[traceId] = nil
+        else
+            count = count + 1
+            if oldest == nil or pending.expires < state.invocations[oldest].expires then oldest = traceId end
+        end
+    end
+    if count >= MAX_PENDING_INVOCATIONS then state.invocations[oldest] = nil end
+    state.invocations[call.traceId] = { call = call, expires = now + INVOCATION_TTL_SECONDS }
+
+    local msg = callbackMessage(call.name, call.traceId)
+    msg.args = encodeList(call.args)
+    msg.argc = call.args.n
+    C4:SetTimer(1, function() publish('callback', msg) end)
 end
 
 -- Executing C4 calls ---------------------------------------------------------
@@ -298,9 +334,16 @@ end
 local FORWARDED_LEVELS = { FATAL = true, ERROR = true, WARN = true, INFO = true, DEBUG = true, TRACE = true }
 
 local function forwardDriverLog(msg)
-    if not (Anvil and Anvil.ForwardLog and FORWARDED_LEVELS[msg.level]) then return end
+    if not FORWARDED_LEVELS[msg.level] then return end
+    local pending = msg.traceId and state.invocations[msg.traceId]
+    if not (pending or (Anvil and Anvil.ForwardLog)) then return end
     local ok, args = pcall(decodeList, msg.args, msg.argc)
-    if ok then Anvil:ForwardLog(msg.level, unpack(args, 1, args.n)) end
+    if not ok then return end
+    if pending then
+        pending.call.log(msg.level, unpack(args, 1, args.n))
+    else
+        Anvil:ForwardLog(msg.level, unpack(args, 1, args.n))
+    end
 end
 
 -- An error from the driver on the laptop, with the structured trace captured
@@ -334,6 +377,7 @@ local function handleControl(msg)
     elseif msg.type == 'end' then
         state.ended = true
         state.queue = {}
+        state.invocations = {}
         Log:Info('driverforge run stopped. Run `driverforge deploy` to restore the real driver.')
         if state.client then pcall(function() state.client:Disconnect() end) end
     elseif msg.type == 'log' then
@@ -343,7 +387,33 @@ local function handleControl(msg)
     end
 end
 
+-- The developer machine's answer to a call the SDK records.
+-- Results stay as they came when they don't decode here: they can name the
+-- developer machine's own objects, which this side has no references for.
+local function completeInvocation(pending, msg)
+    if msg.handled == false then
+        pending.call.complete({ implemented = false })
+        return
+    end
+    local outcome = { paramNames = type(msg.paramNames) == 'table' and plain(msg.paramNames) or nil }
+    if msg.ok then
+        local ok, results = pcall(decodeList, msg.results, msg.argc)
+        if not ok then results = plain(msg.results or {}); results.n = msg.argc or #results end
+        outcome.ok, outcome.results = true, results
+    else
+        outcome.ok, outcome.error = false, msg.error
+        outcome.stacktrace = type(msg.trace) == 'table' and plain(msg.trace) or nil
+    end
+    pending.call.complete(outcome)
+end
+
 local function handleCallbackResponse(msg)
+    local pending = msg.traceId and state.invocations[msg.traceId]
+    if pending then
+        state.invocations[msg.traceId] = nil
+        completeInvocation(pending, msg)
+        return
+    end
     if msg.ok then return end
     local text = 'callback failed on the developer machine: ' .. tostring(msg.error)
     Log:Error(text)
@@ -532,12 +602,12 @@ local function relayIn(params)
     if not okHandle then Log:Error('handling ' .. tostring(envelope.topic) .. ': ' .. tostring(err)) end
 end
 
--- Installed from OnDriverInit, after the SDK has wrapped ExecuteCommand and
--- run its one-shot check that nothing replaced its handler globals (it runs
--- before the first instrumented callback's body). Relay traffic is one message
--- per C4 call, so it must not become an Anvil event or reach the driver.
+-- Relay traffic is one message per C4 call, so it must not become an Anvil
+-- event or reach the driver. With the SDK it is a protocol command the SDK
+-- hands to the stub before anything is instrumented (see the relay surface
+-- below). Without it, this wraps ExecuteCommand, installed from OnDriverInit.
 local function installRelayEntry()
-    if cfg.relayKey == nil or state.relayEntry then return end
+    if cfg.relayKey == nil or state.relayEntry or state.relaySurface then return end
     local inner = ExecuteCommand
     state.relayEntry = function(command, params)
         if command == RELAY_COMMAND then return relayIn(params) end
@@ -598,8 +668,29 @@ end
 -- driver token; a bare stub (specs, or a project without one) runs without.
 if cfg.driverToken then
     local ok, err = pcall(require, 'vendor.driverforge-sdk')
+    if ok and Driverforge and Driverforge.Init and cfg.relayKey and Driverforge.RegisterSurface then
+        -- Always bound: the commands come from the agent run attached, not
+        -- from one the SDK discovers, so they are taken from the first.
+        state.relaySurface = Driverforge:RegisterSurface({
+            name = 'remote4Relay',
+            supported = function() return true end,
+            optedIn = function() return false end,
+            accepts = function() return false end,
+            isBound = function() return true end,
+            onBind = function() end,
+            onUnbind = function() end,
+            commands = { [RELAY_COMMAND] = function(params) relayIn(params) end },
+        }) ~= nil
+    end
     if ok and Driverforge and Driverforge.Init then
-        Driverforge:Init(cfg.driverToken, { logger = Log, agentDriverName = cfg.agentDriverName })
+        -- The driver's callbacks are recorded when the developer machine
+        -- answers, like invocations; the lifecycle ones run here first.
+        local forwarded = {}
+        for handlerName in pairs(wanted) do
+            if not LIFECYCLE[handlerName] then forwarded[#forwarded + 1] = handlerName end
+        end
+        Driverforge:Init(cfg.driverToken, { logger = Log, agentDriverName = cfg.agentDriverName,
+            forwardInvocation = forwardInvocation, forwardedHandlers = forwarded })
     else
         Log:Warn('SDK unavailable, stub runs uninstrumented: ' .. tostring(err))
     end
@@ -609,6 +700,7 @@ Remote4 = {
     _internals = {
         state = state, topic = topic, encodeValue = encodeValue, decodeValue = decodeValue, constants = constants,
         execute = execute, forward = forward, onMessage = onMessage, handleMessage = handleMessage,
+        forwardInvocation = forwardInvocation,
         relayIn = relayIn,
     },
 }

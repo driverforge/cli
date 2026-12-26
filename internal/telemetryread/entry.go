@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,7 +51,10 @@ type Truncated struct {
 // doesn't apply to the type, so a reader can rely on the shape.
 //
 //   - message: a log's text; an error's message; null for events.
-//   - payload: an event's {"args", "result"}; an error's {"type",
+//   - payload: an event's {"args", "result", "context", "implemented"},
+//     context being what the SDK recorded beyond the arguments (a property
+//     change's name, from and to) or null, and implemented false when the
+//     driver doesn't define the function called; an error's {"type",
 //     "stacktrace", "args", "lastLog"}; a log's {"args", "argsTruncated"}
 //     when the call passed anything but strings, otherwise null, the text
 //     being the message.
@@ -152,6 +156,14 @@ type field struct {
 	value json.RawMessage
 }
 
+// boolJSON is b as JSON, or nil (null) when it isn't known.
+func boolJSON(b *bool) json.RawMessage {
+	if b == nil {
+		return nil
+	}
+	return json.RawMessage(strconv.FormatBool(*b))
+}
+
 func str(s string) json.RawMessage {
 	if s == "" {
 		return nil
@@ -201,7 +213,7 @@ func FromEvent(e driverforgeapi.EventEntry, names Names) Entry {
 		Type:          KindEvent,
 		Timestamp:     formatTime(at),
 		Name:          opt(e.Name),
-		Payload:       object(field{"args", e.Args}, field{"result", e.Result}),
+		Payload:       object(field{"args", e.Args}, field{"result", e.Result}, field{"context", e.Context}, field{"implemented", boolJSON(e.Implemented)}),
 		Status:        opt(e.Status),
 		DurationMS:    &duration,
 		ErrorID:       opt(e.ErrorID),

@@ -36,6 +36,9 @@ var knownCapabilities = []struct{ name, what string }{
 	{agent.CapabilityBootstrap, "first-install wizard"},
 	{agent.CapabilityChecksum, "upload checksum verification"},
 	{agent.CapabilityNavigatorRefresh, "navigator refresh after UI changes"},
+	{agent.CapabilityRemote4Relay, "relay for driverforge run"},
+	{agent.CapabilityDriverInvocation, "invoke an installed driver (call, set)"},
+	{agent.CapabilityDriverStateRead, "read an installed driver (state)"},
 }
 
 // newDeviceCapabilitiesCmd reports what the connected agent advertises —

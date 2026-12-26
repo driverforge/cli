@@ -33,7 +33,9 @@ The SDK records every callback the driver defines as an event, with its argument
 and result. No code change is needed unless the question is about what happens
 *inside* the handler.
 
-1. Record a marker and use the handshake in triggering.md.
+1. Record a marker. Fire the action with `driverforge call` (a command, a proxy
+   message or any other callback) or `set` (a property change); otherwise use
+   the handshake in triggering.md.
 2. `driverforge events --version <n> --since <marker> --min-events 1 --timeout 60s`.
    When you expect several callbacks, wait for the last one you expect with
    `--until-match`, or raise `--min-events`.
@@ -50,7 +52,9 @@ and result. No code change is needed unless the question is about what happens
 
 1. Before editing, note the `version` the last deploy returned. Call it `<prev>`.
 2. Edit, `driverforge deploy`, note the new `version`: `<n>`.
-3. Repeat the same trigger.
+3. Repeat the same trigger. If it was captured as an event on `<prev>`,
+   `driverforge replay <traceId> --confirm` fires it again with the same
+   arguments; otherwise repeat the same `call` or `set`.
 4. Read both versions with the same filters:
    `driverforge logs --version <prev> --grep '<pattern>' --tail 50 > prev.json` and
    `driverforge logs --version <n> --grep '<pattern>' --tail 50 > new.json`.
@@ -76,16 +80,30 @@ If the developer quotes a reference such as `POOL-PUMP-4F2A9C1B`, start with
    developer; it's the name the web app shows.
 3. Pull the surrounding trail: `driverforge logs --correlation-id <correlation_id>`
    and `driverforge events --correlation-id <correlation_id>`.
-4. Form the cause from that evidence, fix it, redeploy, repeat the trigger.
+4. Form the cause from that evidence, fix it, redeploy, and repeat the trigger:
+   `driverforge replay <traceId> --confirm` with the failing callback's
+   `correlation_id` fires it again with the arguments that failed.
 5. `driverforge errors --version <n>` must now be empty for that error.
 
 **Done when** the cause is fixed and the error no longer appears on the new version.
 
 ## Validate before shipping
 
-**Question.** Does the driver behave across its scenarios with no new errors?
+**Question.** Does the driver pass every scenario, with no new errors?
 
-Write each scenario as a trigger plus a bounded read that fails loudly:
+1. `driverforge build --dry-run` and `driverforge fuzz` pass.
+2. `driverforge deploy`, and keep `<n>`.
+3. `driverforge scenario run`: every file in `scenarios/`. With device mocks,
+   each scenario should start with a `mock: { reset: true }` step.
+4. Every scenario passes, then `driverforge errors --version <n>` is empty.
+
+For a failed step, read its `checks[]` (`expected` against `actual`), then
+`driverforge get <trace_id>` for the callback with its logs and errors. See
+scenarios.md.
+
+In CI, set scope explicitly (`DRIVERFORGE_ORG`, `DRIVERFORGE_PROJECT`,
+`DRIVERFORGE_DEVICE`) against a test bench, and always read the version the
+pipeline's own deploy returned:
 
 ```sh
 set -e
@@ -93,19 +111,15 @@ export DRIVERFORGE_OUTPUT=json   # CI isn't a coding agent; ask for JSON
 driverforge deploy > deploy.json
 jq -e '.state == "confirmed"' deploy.json
 V=$(jq -r '.version' deploy.json)
-# scenario: startup initialises defaults
-driverforge logs --version "$V" --until-match 'defaults loaded' --timeout 60s > /dev/null
-# no errors on this version
+driverforge scenario run > scenarios.json
 test "$(driverforge errors --version "$V" | jq '.count')" -eq 0
 ```
 
-- A missing expected entry exits 3 and fails the script.
-- In CI, set scope explicitly (`DRIVERFORGE_ORG`, `DRIVERFORGE_PROJECT`,
-  `DRIVERFORGE_DEVICE`) against a test bench, and always read the version the
-  pipeline's own deploy returned.
-- Only driver-initiated triggers (startup, timers, polling) run unattended today.
+A failed scenario exits 1 and fails the script. Only actions a person must
+do need someone present; everything `call`, `set` and the mocks can do runs
+unattended.
 
-**Done when** the checks pass locally and in CI against a test bench.
+**Done when** every scenario passes locally and in CI against a test bench.
 
 ## Understand timing and order
 

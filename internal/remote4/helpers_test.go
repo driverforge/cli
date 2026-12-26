@@ -43,6 +43,13 @@ func runStubCheck(t *testing.T, cfg StubConfig, script string) {
 // directory, starts the real runtime on it and loads the driver with ctx.
 func startDriver(t *testing.T, files map[string]string, ctx json.RawMessage) *Runtime {
 	t.Helper()
+	return startDriverWith(t, RuntimeOptions{}, files, ctx)
+}
+
+// startDriverWith is startDriver with runtime options, such as a
+// configuration.
+func startDriverWith(t *testing.T, o RuntimeOptions, files map[string]string, ctx json.RawMessage) *Runtime {
+	t.Helper()
 	requireLua(t)
 	src := t.TempDir()
 	for name, body := range files {
@@ -54,7 +61,8 @@ func startDriver(t *testing.T, files map[string]string, ctx json.RawMessage) *Ru
 			t.Fatal(err)
 		}
 	}
-	rt, err := StartRuntime(context.Background(), RuntimeOptions{SrcDir: src})
+	o.SrcDir = src
+	rt, err := StartRuntime(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}

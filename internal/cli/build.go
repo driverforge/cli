@@ -83,8 +83,13 @@ func newBuildCmd() *cobra.Command {
 			if outputDir != "" {
 				distDir = outputDir
 			}
+			values, err := configValues(proj.Dir, proj.SrcDir, configuration)
+			if err != nil {
+				return err
+			}
 			res, err := executeBuild(cmd, c4z.Options{
 				Configuration:    configuration,
+				ConfigValues:     values,
 				SrcDir:           proj.SrcDir,
 				DistDir:          distDir,
 				Version:          nextVersion,
@@ -323,9 +328,14 @@ func shipBuildOptions(configuration string) (c4z.Options, error) {
 	if err != nil {
 		return c4z.Options{}, err
 	}
+	values, err := configValues(proj.Dir, proj.SrcDir, configuration)
+	if err != nil {
+		return c4z.Options{}, err
+	}
 	encrypt, noSuffix := configurationDefaults(cfg, configuration)
 	return c4z.Options{
 		Configuration: configuration,
+		ConfigValues:  values,
 		SrcDir:        proj.SrcDir,
 		DistDir:       proj.DistDir,
 		Encrypt:       encrypt,
@@ -363,9 +373,14 @@ func deployBuildOptions(configuration string) (c4z.Options, error) {
 	if err != nil {
 		return c4z.Options{}, err
 	}
+	values, err := configValues(proj.Dir, proj.SrcDir, configuration)
+	if err != nil {
+		return c4z.Options{}, err
+	}
 	encrypt, noSuffix := configurationDefaults(cfg, configuration)
 	return c4z.Options{
 		Configuration: configuration,
+		ConfigValues:  values,
 		SrcDir:        proj.SrcDir,
 		DistDir:       proj.DistDir,
 		Version:       next,

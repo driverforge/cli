@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/driverforge/cli/internal/agent"
+	"github.com/driverforge/cli/internal/scenario"
 	"github.com/driverforge/cli/internal/skills"
 	"github.com/driverforge/cli/internal/telemetryread"
 )
@@ -158,14 +159,14 @@ func lookupShorthand(cmd *cobra.Command, s string) *pflag.Flag {
 }
 
 // TestSkillsDocumentEveryTelemetryFlag keeps commands.md complete: a flag added
-// to a reader must be documented for agents too.
+// to a reader or a trigger must be documented for agents too.
 func TestSkillsDocumentEveryTelemetryFlag(t *testing.T) {
 	doc := skillFiles(t)["c4-controller/references/commands.md"]
 	if doc == "" {
 		t.Fatal("commands.md is missing")
 	}
 	root := newRootCmd()
-	for _, name := range []string{"logs", "errors", "events", "get"} {
+	for _, name := range []string{"logs", "errors", "events", "get", "call", "set", "state", "replay"} {
 		cmd, _, err := root.Find([]string{name})
 		if err != nil {
 			t.Fatal(err)
@@ -203,13 +204,17 @@ func TestSkillsNameOnlyRealCodesAndFields(t *testing.T) {
 		"proxy_rules_unavailable", "proxy_rules_unknown", "api_versions_unavailable",
 		"fuzz_driver_error", "fuzz_timers_piling", "fuzz_notification_param_missing",
 		"fuzz_command_unanswered", "fuzz_setup_incomplete", "fuzz_condition_not_boolean", "runtime_unavailable",
+		codeAgentOutOfDate, codeScenarioFailed, codeScenarioInvalid,
+		agent.CodeNotInstalled, "driver_state_timeout", // the agent's invocation codes
 		// details keys
-		"retry_after_ms", "window_minutes", "last_seen_at",
+		"retry_after_ms", "window_minutes", "last_seen_at", "driver_ids",
 	} {
 		known[c] = true
 	}
 	for _, v := range []any{envelope{}, scopeOut{}, waitOut{}, warning{}, cmdErr{}, truncatedRef{},
-		telemetryread.Truncated{}, shipOut{}, validationOut{}, validationIssue{}, fuzzOut{}, fuzzTraceOut{}, fuzzCoverageOut{}, initOut{}, initProjectOut{}, initChangeOut{}, errorGroupOut{}, latestOccurrenceOut{}} {
+		telemetryread.Truncated{}, shipOut{}, validationOut{}, validationIssue{}, fuzzOut{}, fuzzTraceOut{}, fuzzCoverageOut{},
+		scenarioRunOut{}, scenarioOut{}, scenarioTarget{},
+		scenario.Result{}, scenario.StepResult{}, scenario.Check{}, initOut{}, initProjectOut{}, initChangeOut{}, errorGroupOut{}, latestOccurrenceOut{}} {
 		for _, f := range jsonFields(reflect.TypeOf(v)) {
 			known[f] = true
 		}
@@ -224,8 +229,8 @@ func TestSkillsNameOnlyRealCodesAndFields(t *testing.T) {
 				continue // flags, checked above
 			}
 			switch m[1] {
-			case "search_control4_docs", "get_control4_doc", "<minimum_os_version>":
-				continue // MCP documentation tools and a DriverWorks XML element
+			case "search_control4_docs", "get_control4_doc", "get_error", "<minimum_os_version>":
+				continue // MCP server tools and a DriverWorks XML element
 			}
 			if strings.HasSuffix(m[1], ".lua") {
 				continue // a driver repo's file, such as spec/harness_ext.lua

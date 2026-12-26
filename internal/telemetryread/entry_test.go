@@ -29,8 +29,9 @@ func TestEventPayloadRoundTripsExactly(t *testing.T) {
 	}, names)
 
 	var payload struct {
-		Args   json.RawMessage `json:"args"`
-		Result json.RawMessage `json:"result"`
+		Args    json.RawMessage `json:"args"`
+		Result  json.RawMessage `json:"result"`
+		Context json.RawMessage `json:"context"`
 	}
 	if err := json.Unmarshal(e.Payload, &payload); err != nil {
 		t.Fatalf("payload is not JSON: %v", err)
@@ -41,11 +42,30 @@ func TestEventPayloadRoundTripsExactly(t *testing.T) {
 	if string(payload.Result) != "null" {
 		t.Errorf("absent result = %s, want null", payload.Result)
 	}
+	if string(payload.Context) != "null" {
+		t.Errorf("absent context = %s, want null", payload.Context)
+	}
 	if e.Timestamp != "2025-11-04T09:12:31.482Z" {
 		t.Errorf("timestamp = %q", e.Timestamp)
 	}
 	if e.Device.ID != "000FFF9BB74C" || deref(e.Device.Name) != "bench-a" {
 		t.Errorf("device = %+v", e.Device)
+	}
+}
+
+func TestEventPayloadSaysWhetherTheFunctionIsImplemented(t *testing.T) {
+	no := false
+	for _, tc := range []struct {
+		implemented *bool
+		want        string
+	}{{nil, "null"}, {&no, "false"}} {
+		e := FromEvent(driverforgeapi.EventEntry{TraceID: "t", Implemented: tc.implemented}, nil)
+		var payload struct {
+			Implemented json.RawMessage `json:"implemented"`
+		}
+		if err := json.Unmarshal(e.Payload, &payload); err != nil || string(payload.Implemented) != tc.want {
+			t.Errorf("implemented %v: payload = %s, %v", tc.implemented, e.Payload, err)
+		}
 	}
 }
 
@@ -253,5 +273,16 @@ func TestFilterMatch(t *testing.T) {
 		if f.Match(e) {
 			t.Errorf("fail[%d] accepted the entry", i)
 		}
+	}
+}
+
+func TestEventPayloadCarriesTheSDKContext(t *testing.T) {
+	ctx := json.RawMessage(`{"property":{"name":"Log Level","from":"Info","to":"Debug"}}`)
+	e := FromEvent(driverforgeapi.EventEntry{TraceID: "t", Context: ctx}, nil)
+	var payload struct {
+		Context json.RawMessage `json:"context"`
+	}
+	if err := json.Unmarshal(e.Payload, &payload); err != nil || !bytes.Equal(payload.Context, ctx) {
+		t.Errorf("context = %s (%v), want %s", payload.Context, err, ctx)
 	}
 }

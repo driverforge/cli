@@ -22,6 +22,7 @@ import (
 	"github.com/driverforge/cli/internal/buildinfo"
 	"github.com/driverforge/cli/internal/clierr"
 	"github.com/driverforge/cli/internal/driverforgeconfig"
+	"github.com/driverforge/cli/internal/initdriver"
 	"github.com/driverforge/cli/internal/orgctx"
 	"github.com/driverforge/cli/internal/project"
 	"github.com/driverforge/cli/internal/remote4"
@@ -165,7 +166,7 @@ func buildStub(ctx context.Context, cmd *cobra.Command, out io.Writer, o runOpti
 	if err != nil {
 		return "", "", err
 	}
-	sdk := loadSDKBundle(ctx, out, env.cfg)
+	sdk := loadSDKBundle(ctx, out, env.proj.SrcDir, env.cfg)
 	stubCfg := remote4.StubConfig{
 		SessionID: env.session, UserID: env.userID, Token: env.token, Handlers: handlers,
 		BrokerHost: env.endpoint.Host, BrokerPort: env.endpoint.Port, BrokerTLS: env.endpoint.TLS,
@@ -174,6 +175,11 @@ func buildStub(ctx context.Context, cmd *cobra.Command, out io.Writer, o runOpti
 	}
 	if !o.noRelay {
 		stubCfg.RelayKey = env.relayKey
+	}
+	// The stub's SDK reports to, and takes call and set from, the agent this
+	// session deploys through, which needn't be the one the default name finds.
+	if _, h, err := dialAgent(ctx, env.dev); err == nil {
+		stubCfg.AgentDriverName = h.AgentFilename
 	}
 	stubPath = filepath.Join(env.proj.DistDir, res.ArtifactName+"-remote4.c4z")
 	if err := remote4.RewriteC4z(res.C4zPath, stubPath, remote4.Bundle(stubCfg, sdk)); err != nil {
@@ -244,9 +250,13 @@ func runLocally(cmd *cobra.Command, o runOptions) error {
 	if err != nil {
 		return err
 	}
+	values, err := configValues(env.proj.Dir, env.proj.SrcDir, o.configuration)
+	if err != nil {
+		return err
+	}
 	rt, err := remote4.StartRuntime(ctx, remote4.RuntimeOptions{
 		Lua: o.lua, SrcDir: env.proj.SrcDir, Entry: env.cfg.Entry, Configuration: o.configuration,
-		MobDebug: o.debugAddr, Stderr: out,
+		ConfigValues: values, MobDebug: o.debugAddr, Stderr: out,
 	})
 	if err != nil {
 		return clierr.WithCode(clierr.Wrap(err, "couldn't start the local Lua runtime",
@@ -399,7 +409,13 @@ func awaitCompiled(ctx context.Context, out io.Writer, rt *remote4.Runtime) (rem
 	}
 }
 
-func loadSDKBundle(ctx context.Context, out io.Writer, cfg *driverforgeconfig.Config) []byte {
+// loadSDKBundle is the SDK the stub bundles: the project's own vendored copy,
+// the one deploy ships, so the stub behaves as the deployed driver does. A
+// project without one gets the release its config names.
+func loadSDKBundle(ctx context.Context, out io.Writer, srcDir string, cfg *driverforgeconfig.Config) []byte {
+	if b, err := os.ReadFile(initdriver.VendorBundlePath(srcDir, cfg.SDKDir)); err == nil {
+		return b
+	}
 	path, _, err := sdkrelease.EnsureCached(ctx, cfg.SDKVersion)
 	if err != nil {
 		ui.Fprintln(out, ui.Warning("SDK unavailable ("+err.Error()+"); the stub runs uninstrumented"))
@@ -498,6 +514,9 @@ func renderRunEvent(out io.Writer, e remote4.Event) {
 	case remote4.EventCallbackResult:
 		if m.OK != nil && !*m.OK {
 			ui.Fprintln(out, ui.Failure("  "+indentError(m.Error)))
+		} else if m.Handled != nil && !*m.Handled && m.TraceID != "" {
+			// A recorded call (most often one someone asked for) found nothing to run.
+			ui.Fprintln(out, ui.Warning(m.Name+" isn't defined in the local driver"))
 		} else if flagVerbose && m.Handled != nil && !*m.Handled {
 			ui.Fprintln(out, ui.Muted("  (no local handler for "+m.Name+")"))
 		}
@@ -612,6 +631,9 @@ type runEventOut struct {
 	Error    string          `json:"error,omitempty"`
 	Handlers []string        `json:"handlers,omitempty"`
 	Driver   string          `json:"driver,omitempty"`
+	// TraceID is the trace ID the call's event is recorded under: for an
+	// invocation, the one driverforge call or set returned.
+	TraceID string `json:"trace_id,omitempty"`
 }
 
 func runEventOf(e remote4.Event) runEventOut {
@@ -620,7 +642,7 @@ func runEventOf(e remote4.Event) runEventOut {
 		Event: firstNonEmpty(runEventKinds[e.Kind], "unknown"),
 		Name:  m.Name, Method: m.Method, Args: m.Args, Results: m.Results,
 		OK: m.OK, Handled: m.Handled, Level: m.Level, Text: m.Text, Error: m.Error,
-		Handlers: m.Handlers, Driver: m.Driver,
+		Handlers: m.Handlers, Driver: m.Driver, TraceID: m.TraceID,
 	}
 	switch e.Kind {
 	case remote4.EventCallback, remote4.EventC4Call:

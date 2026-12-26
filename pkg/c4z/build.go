@@ -74,8 +74,12 @@ type Event struct {
 // Options configures a build.
 type Options struct {
 	Configuration string // build configuration, e.g. "release" ("" => default build using config.lua)
-	SrcDir        string // driver source directory (contains driver.xml, manifest.c4zproj, squishy)
-	DistDir       string // output directory for artifacts
+	// ConfigValues fill the placeholders in the configuration's config
+	// override, such as ${mock.tv.host}. A placeholder without a value fails
+	// the build.
+	ConfigValues map[string]string
+	SrcDir       string // driver source directory (contains driver.xml, manifest.c4zproj, squishy)
+	DistDir      string // output directory for artifacts
 
 	// Version, when set, is stamped verbatim as the driver's integer <version>
 	// (and persisted to the source driver.xml after a successful build). The
@@ -355,7 +359,7 @@ func (b *builder) stampVersion() error {
 // setNaming derives the configuration-specific artifact name and display suffix,
 // and seeds the result with what is already known.
 func (b *builder) setNaming() {
-	b.artifact = artifactName(b.name, b.o.Configuration, b.o.NoSuffix)
+	b.artifact = ArtifactName(b.name, b.o.Configuration, b.o.NoSuffix)
 	b.suffix = displayNameSuffix(b.o.Configuration, b.o.NoSuffix)
 	b.res.Name, b.res.ArtifactName, b.res.Version = b.name, b.artifact, b.version
 }
@@ -377,7 +381,7 @@ func (b *builder) runPrepackage() error {
 // driver.xml, and (for a development build) the AllowExecute append.
 func (b *builder) prepareWorkTree() error {
 	b.emit(StepPrepare, StepStart, "", nil)
-	work, cleanup, err := makeWorkDir(b.o.SrcDir, b.o.Configuration)
+	work, cleanup, err := makeWorkDir(b.o.SrcDir, b.o.Configuration, b.o.ConfigValues)
 	if err != nil {
 		return err
 	}
@@ -596,7 +600,7 @@ func (b *builder) persistVersion() error {
 // is given, swaps the config.<configuration>.lua override in as config.lua, so the
 // real source tree is never mutated. With no configuration (a default build) the
 // committed config.lua is used as-is.
-func makeWorkDir(srcDir, configuration string) (string, func(), error) {
+func makeWorkDir(srcDir, configuration string, values map[string]string) (string, func(), error) {
 	work, err := os.MkdirTemp("", "driverforge-build-*")
 	if err != nil {
 		return "", func() {}, err
@@ -610,6 +614,9 @@ func makeWorkDir(srcDir, configuration string) (string, func(), error) {
 		return work, cleanup, nil
 	}
 	override, err := os.ReadFile(filepath.Join(srcDir, "config."+configuration+".lua"))
+	if err == nil {
+		override, err = fillConfig(override, configuration, values)
+	}
 	if err != nil {
 		cleanup()
 		return "", func() {}, err

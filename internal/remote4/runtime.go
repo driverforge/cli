@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,8 +24,11 @@ type RuntimeOptions struct {
 	SrcDir        string
 	Entry         string // relative to SrcDir; "" means driver.lua
 	Configuration string // selects config.<name>.lua, optional
-	MobDebug      string // host:port to start mobdebug on, optional
-	Stderr        io.Writer
+	// ConfigValues fill the configuration's ${mock.<name>.host}
+	// placeholders, as a build does.
+	ConfigValues map[string]string
+	MobDebug     string // host:port to start mobdebug on, optional
+	Stderr       io.Writer
 }
 
 // Runtime is a running runtime.lua process speaking JSON lines on stdio.
@@ -84,6 +89,9 @@ func StartRuntime(ctx context.Context, o RuntimeOptions) (*Runtime, error) {
 	args := []string{filepath.Join(work, "runtime.lua"), "--src", o.SrcDir, "--entry", entry}
 	if o.Configuration != "" {
 		args = append(args, "--config", o.Configuration)
+	}
+	for _, key := range slices.Sorted(maps.Keys(o.ConfigValues)) {
+		args = append(args, "--config-value", key+"="+o.ConfigValues[key])
 	}
 	if o.MobDebug != "" {
 		args = append(args, "--mobdebug", o.MobDebug)

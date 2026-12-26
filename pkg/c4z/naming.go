@@ -1,10 +1,10 @@
 package c4z
 
-// artifactName derives the configuration-specific artifact base name. A default
+// ArtifactName derives the configuration-specific artifact base name. A default
 // build (no configuration) keeps the naked name; a named configuration is
 // suffixed so its build coexists with the default, unless the caller opted out
 // (noSuffix) to produce a release artifact under the naked name.
-func artifactName(name, configuration string, noSuffix bool) string {
+func ArtifactName(name, configuration string, noSuffix bool) string {
 	if configuration == "" || noSuffix {
 		return name
 	}

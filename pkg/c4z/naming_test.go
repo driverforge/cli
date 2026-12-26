@@ -3,13 +3,13 @@ package c4z
 import "testing"
 
 func TestArtifactName(t *testing.T) {
-	if got := artifactName("acme", "", false); got != "acme" {
+	if got := ArtifactName("acme", "", false); got != "acme" {
 		t.Errorf("default artifact = %q, want acme (naked)", got)
 	}
-	if got := artifactName("acme", "release", false); got != "acme-release" {
+	if got := ArtifactName("acme", "release", false); got != "acme-release" {
 		t.Errorf("release artifact = %q, want acme-release", got)
 	}
-	if got := artifactName("acme", "release", true); got != "acme" {
+	if got := ArtifactName("acme", "release", true); got != "acme" {
 		t.Errorf("no-suffix artifact = %q, want acme (naked)", got)
 	}
 }

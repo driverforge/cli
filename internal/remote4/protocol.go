@@ -37,6 +37,14 @@ type Message struct {
 	Name string          `json:"name,omitempty"`
 	Fn   *int            `json:"fn,omitempty"`
 	Ctx  json.RawMessage `json:"ctx,omitempty"`
+	// TraceID marks a call the stub's SDK records from its answer (an
+	// invocation such as driverforge call, or a callback) on the callback, its
+	// callback_response and the log lines it forwards.
+	TraceID string `json:"traceId,omitempty"`
+	// ParamNames are the called function's parameter names, read on the
+	// developer machine, so its event names its arguments as a deployed
+	// driver's would.
+	ParamNames json.RawMessage `json:"paramNames,omitempty"`
 
 	// c4_call
 	Ref    *int   `json:"ref,omitempty"`

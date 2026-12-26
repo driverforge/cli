@@ -224,9 +224,12 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 // DriverState is the agent's view of an installed driver (the cheap "what's
 // running" probe). StructuralHash is "" when the agent has never recorded one.
 type DriverState struct {
-	OK             bool   `json:"ok"`
-	Installed      bool   `json:"installed"`
-	DeviceCount    int    `json:"deviceCount"`
+	OK          bool `json:"ok"`
+	Installed   bool `json:"installed"`
+	DeviceCount int  `json:"deviceCount"`
+	// DeviceIDs are the installed instances. An older agent leaves them out
+	// while still counting them.
+	DeviceIDs      []int  `json:"deviceIds"`
 	StructuralHash string `json:"structuralHash"`
 	AgentVersion   string `json:"agentVersion"`
 }
