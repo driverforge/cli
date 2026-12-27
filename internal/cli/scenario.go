@@ -358,7 +358,7 @@ func scenarioMocks(settings scenario.Settings, flags []string) (map[string]scena
 // call the driver.
 func dialScenarioTarget(cmd *cobra.Command, out io.Writer, device, filename, driverID string) (*agent.Client, deviceRef, error) {
 	ctx := cmd.Context()
-	dev, err := resolveSyncDevice(ctx, out, device, false)
+	dev, err := resolveRememberedDevice(ctx, out, device, false)
 	if err != nil {
 		return nil, deviceRef{}, err
 	}

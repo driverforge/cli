@@ -93,19 +93,19 @@ func runBootstrap(ctx context.Context, out io.Writer, cl *agent.Client, dev orgc
 
 	fmt.Fprintf(out, "\nInstalling %s into %s on %s…\n", name, loc.Name, dev.Name)
 	req := agent.InstallRequest{
-		Filename:       filename,
-		StructuralHash: hash,
-		Location:       loc.ID,
-		Name:           name,
-		Properties:     values,
-		C4z:            f,
+		Filename:   filename,
+		Location:   loc.ID,
+		Name:       name,
+		Properties: values,
+		C4z:        f,
 	}
-	return runInstall(ctx, out, cl, dev, req, localVersion)
+	return runInstall(ctx, out, cl, dev, req, hash, localVersion)
 }
 
 // runInstall streams an install through the deploy progress UI (an install is a
-// deploy that also creates the device), and records the baseline on success.
-func runInstall(ctx context.Context, out io.Writer, cl *agent.Client, dev orgctx.Device, req agent.InstallRequest, localVersion string) error {
+// deploy that also creates the device), and records driver.xml's structural
+// hash on success, so the next deploy knows whether navigators need a refresh.
+func runInstall(ctx context.Context, out io.Writer, cl *agent.Client, dev orgctx.Device, req agent.InstallRequest, hash, localVersion string) error {
 	ictx, cancel := context.WithTimeout(ctx, deployStreamTimeout)
 	defer cancel()
 
@@ -124,11 +124,9 @@ func runInstall(ctx context.Context, out io.Writer, cl *agent.Client, dev orgctx
 		return err
 	}
 
-	// Record the baseline only when the restart was confirmed — an unconfirmed
-	// install leaves future syncs without a verified hash rather than a wrong
-	// one (see deployConfirmed).
+	// Record the hash only when the restart was confirmed (see deployConfirmed).
 	if deployConfirmed(state) {
-		_ = deploycache.Set(dev.ID, req.Filename, req.StructuralHash)
+		_ = deploycache.Set(dev.ID, req.Filename, hash)
 		// Now that the driver is running on the controller, wait for it to check
 		// in with Anvil and celebrate the first-ever deploy.
 		watch.celebrate(ctx, out, req.Name)

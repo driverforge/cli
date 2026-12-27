@@ -116,7 +116,7 @@ adding one:
   Keep the two in step: a setting added to `config.lua` goes in
   `config.mock.lua` too.
 
-  Build, deploy, sync or run with `-c mock`: the CLI fills in the address the
+  Build, deploy or run with `-c mock`: the CLI fills in the address the
   controller reaches the mock at. Then run the scenarios with
   `driverforge scenario run -c mock`, since the configuration names the
   installed file.

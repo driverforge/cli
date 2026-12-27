@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -20,9 +21,7 @@ import (
 
 	"github.com/driverforge/cli/internal/auth"
 	"github.com/driverforge/cli/internal/clierr"
-	"github.com/driverforge/cli/internal/deploycache"
 	"github.com/driverforge/cli/internal/orgctx"
-	"github.com/driverforge/cli/pkg/c4z/driverxml"
 )
 
 const xmlV1 = `<devicedata>
@@ -74,67 +73,47 @@ func writeC4z(t *testing.T, path, driverXML, driverLua string) {
 // mutex-guarded so the test is clean under -race (handlers run on server
 // goroutines).
 type fakeAgent struct {
-	mu       sync.Mutex
-	state    map[string]string // filename -> recorded structural hash
-	syncBody string            // last driver.lua received by /sync
+	mu        sync.Mutex
+	instances map[string][]int // filename -> device IDs of its instances
 }
 
-func newFakeAgent() *fakeAgent { return &fakeAgent{state: map[string]string{}} }
+func newFakeAgent() *fakeAgent { return &fakeAgent{instances: map[string][]int{}} }
 
-func (f *fakeAgent) setBaseline(filename, hash string) {
+// install records filename as installed with the given instance device IDs.
+func (f *fakeAgent) install(filename string, ids ...int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.state[filename] = hash
-}
-
-func (f *fakeAgent) lastSyncBody() string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.syncBody
+	f.instances[filename] = ids
 }
 
 func (f *fakeAgent) start(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, `{"ok":true,"agentVersion":"0.1.0","protocol":2,"capabilities":["deploy","sync","driver-state"]}`)
+		io.WriteString(w, `{"ok":true,"agentVersion":"0.1.0","protocol":7,"capabilities":["deploy","driver-state"]}`)
 	})
-	mux.HandleFunc("/sync", func(w http.ResponseWriter, r *http.Request) {
-		fn, h := r.Header.Get("X-Driver-Filename"), r.Header.Get("X-Driver-Structural-Hash")
-		body, _ := io.ReadAll(r.Body)
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		switch base := f.state[fn]; {
-		case base == "":
-			w.WriteHeader(http.StatusNotFound)
-			io.WriteString(w, `{"ok":false,"error":"not_installed"}`)
-		case base != h:
-			w.WriteHeader(http.StatusConflict)
-			io.WriteString(w, `{"ok":false,"error":"needs_deploy"}`)
-		default:
-			f.syncBody = string(body)
-			io.WriteString(w, `{"ok":true,"synced":1,"devices":["Ctrl"],"structuralHash":"`+h+`","verified":true}`)
-		}
+	mux.HandleFunc("/deploy", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		io.WriteString(w, `{"state":"staged","step":"driver written to the controller","terminal":false}
+{"state":"confirmed","step":"driver restarted","terminal":true}
+`)
 	})
 	mux.HandleFunc("/driver-state", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		h := f.state[r.URL.Query().Get("driver")]
+		ids := f.instances[r.URL.Query().Get("driver")]
 		f.mu.Unlock()
-		installed := "false"
-		if h != "" {
-			installed = "true"
-		}
-		io.WriteString(w, `{"ok":true,"installed":`+installed+`,"structuralHash":"`+h+`"}`)
+		body, _ := json.Marshal(map[string]any{"ok": true, "installed": len(ids) > 0, "deviceCount": len(ids), "deviceIds": ids})
+		w.Write(body)
 	})
 	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
 }
 
-// setupSyncEnv isolates config and cache in *separate* temp dirs (so clearing
+// setupAgentEnv isolates config and cache in *separate* temp dirs (so clearing
 // the cache never touches credentials/context), points the agent at srv, and
 // records a logged-in user with a selected org + device.
-func setupSyncEnv(t *testing.T, srv *httptest.Server) {
+func setupAgentEnv(t *testing.T, srv *httptest.Server) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -153,154 +132,6 @@ func setupSyncEnv(t *testing.T, srv *httptest.Server) {
 	}
 	if err := orgctx.SetCurrentDevice(orgctx.Device{ID: "d1", Name: "Ctrl", OrgID: "o1", IP: u.Hostname()}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// clearDeployCache removes the local baseline cache (only — config is elsewhere).
-func clearDeployCache(t *testing.T) {
-	t.Helper()
-	if cacheDir, err := os.UserCacheDir(); err == nil {
-		_ = os.RemoveAll(filepath.Join(cacheDir, "driverforge"))
-	}
-}
-
-func TestSyncFlow(t *testing.T) {
-	f := newFakeAgent()
-	setupSyncEnv(t, f.start(t))
-	noDeploy := func() error { return errors.New("unexpected deploy fallback") }
-
-	c4z := filepath.Join(t.TempDir(), "test.c4z")
-	writeC4z(t, c4z, xmlV1, "print('v1')")
-	hv1, _ := driverxml.StructuralHash([]byte(xmlV1))
-	ctx := context.Background()
-
-	// Warm cache, unchanged → hot-swap.
-	f.setBaseline("test.c4z", hv1)
-	_ = deploycache.Set("d1", "test.c4z", hv1)
-	var out bytes.Buffer
-	if err := runSync(ctx, &out, c4z, "test", "", false, noDeploy); err != nil {
-		t.Fatalf("hot-swap sync failed: %v", err)
-	}
-	if f.lastSyncBody() != "print('v1')" {
-		t.Errorf("agent got body %q, want the driver.lua", f.lastSyncBody())
-	}
-	// Heading, a resolved hot-swap step, and the success block with its context.
-	for _, want := range []string{"🚀 Syncing test to Ctrl", "✓ Lua hot-swapped on 1 device", "✓ sync complete", "controller Ctrl"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("output missing %q:\n%s", want, out.String())
-		}
-	}
-
-	// Structural change (renamed action) → escalate; non-interactive => error.
-	writeC4z(t, c4z, xmlV2, "print('v2')")
-	out.Reset()
-	if err := runSync(ctx, &out, c4z, "test", "", false, noDeploy); err == nil || !strings.Contains(err.Error(), "deploy") {
-		t.Errorf("structural change should escalate to deploy, got %v", err)
-	}
-
-	// Cold cache but agent knows the baseline → driver-state probe → hot-swap.
-	writeC4z(t, c4z, xmlV1, "print('v1b')")
-	clearDeployCache(t)
-	out.Reset()
-	if err := runSync(ctx, &out, c4z, "test", "", false, noDeploy); err != nil {
-		t.Fatalf("cold-cache sync failed: %v", err)
-	}
-	if f.lastSyncBody() != "print('v1b')" {
-		t.Errorf("cold-cache agent got body %q", f.lastSyncBody())
-	}
-}
-
-func TestSyncNoBaselineEscalates(t *testing.T) {
-	f := newFakeAgent() // agent knows nothing
-	setupSyncEnv(t, f.start(t))
-	noDeploy := func() error { return errors.New("unexpected deploy fallback") }
-
-	c4z := filepath.Join(t.TempDir(), "test.c4z")
-	writeC4z(t, c4z, xmlV1, "print('x')")
-
-	var out bytes.Buffer
-	err := runSync(context.Background(), &out, c4z, "test", "", false, noDeploy)
-	if err == nil || !strings.Contains(err.Error(), "deploy") {
-		t.Errorf("no-baseline should escalate to deploy, got %v", err)
-	}
-}
-
-// The command-level guarantee: `driverforge sync` builds before shipping,
-// so a stale artifact in dist/ can never be pushed — what the agent receives
-// always matches the current source.
-func TestSyncCommandBuildsBeforeShipping(t *testing.T) {
-	f := newFakeAgent()
-	setupSyncEnv(t, f.start(t))
-
-	// A real buildable project whose dist/ holds a STALE artifact.
-	projDir := t.TempDir()
-	srcDir := filepath.Join(projDir, "src")
-	if err := os.MkdirAll(srcDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write := func(rel, content string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(srcDir, rel), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("driver.xml", xmlV1)
-	write("manifest.c4zproj", `<Driver type="c4z" name="test">
-  <Items>
-    <Item type="file" name="driver.xml"/>
-    <Item type="file" name="driver.lua"/>
-  </Items>
-</Driver>`)
-	write("driver.lua", "print('fresh')")
-	writeDriverforgeConfig(t, projDir)
-	distDir := filepath.Join(projDir, "dist")
-	if err := os.MkdirAll(distDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeC4z(t, filepath.Join(distDir, "test.c4z"), xmlV1, "print('stale')")
-
-	// Point the CLI at the project, force plain (non-TUI) output.
-	oldProjectDir, oldNoTUI := flagProjectDir, flagNoTUI
-	flagProjectDir, flagNoTUI = projDir, true
-	t.Cleanup(func() { flagProjectDir, flagNoTUI = oldProjectDir, oldNoTUI })
-
-	// First sync: builds (replacing the stale artifact) and escalates because
-	// the agent has no baseline — proving the build ran is the next step.
-	var out bytes.Buffer
-	cmd := newSyncCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-	cmd.SetArgs([]string{})
-	if err := cmd.ExecuteContext(context.Background()); err == nil {
-		t.Fatal("expected escalation with no baseline")
-	}
-
-	// The built artifact establishes the real structural hash; give the agent
-	// that baseline and cache it, as a confirmed deploy would have.
-	builtXML, err := readC4zEntry(filepath.Join(distDir, "test.c4z"), "driver.xml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hash, err := driverxml.StructuralHash(builtXML)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.setBaseline("test.c4z", hash)
-	_ = deploycache.Set("d1", "test.c4z", hash)
-
-	// Edit the source and sync again: the agent must receive the NEW Lua, not
-	// the stale artifact's — sync rebuilt before shipping.
-	write("driver.lua", "print('fresher')")
-	out.Reset()
-	cmd = newSyncCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-	cmd.SetArgs([]string{})
-	if err := cmd.ExecuteContext(context.Background()); err != nil {
-		t.Fatalf("sync after baseline: %v\n%s", err, out.String())
-	}
-	if got := f.lastSyncBody(); got != "print('fresher')" {
-		t.Errorf("agent received %q, want the freshly built Lua (stale artifact shipped?)", got)
 	}
 }
 
@@ -347,7 +178,7 @@ func writeBuildableProject(t *testing.T) string {
 // project; plain build (and build alone) must keep working without one.
 func TestShipCommandsRequireInitialisedProject(t *testing.T) {
 	f := newFakeAgent()
-	setupSyncEnv(t, f.start(t))
+	setupAgentEnv(t, f.start(t))
 	projDir := writeBuildableProject(t) // deliberately no .driverforge/
 
 	oldProjectDir, oldNoTUI := flagProjectDir, flagNoTUI
@@ -358,7 +189,6 @@ func TestShipCommandsRequireInitialisedProject(t *testing.T) {
 		name string
 		cmd  func() *cobra.Command
 	}{
-		{"sync", newSyncCmd},
 		{"deploy", newDeployCmd},
 	} {
 		t.Run(mk.name, func(t *testing.T) {

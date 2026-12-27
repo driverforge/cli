@@ -67,9 +67,7 @@ Pick the job from the question you are answering. Each has a section in
    `--version <n>`. Other developers can deploy to the same controller, so read
    your version explicitly rather than "whatever is running". `state` must be
    `confirmed`; `confirmed_with_errors` means the driver's init threw — read
-   `driverforge errors --version <n>` before anything else. `driverforge sync`
-   is faster but keeps the version and does **not** re-run OnDriverInit or
-   OnDriverLateInit; after a sync, scope reads with `--since <marker>` as well.
+   `driverforge errors --version <n>` before anything else.
 3. **Trigger.** Cause the activity you want to see — see Triggering below.
 4. **Read.** Block until the evidence arrives instead of sleeping and polling:
 

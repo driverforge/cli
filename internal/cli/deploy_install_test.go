@@ -155,7 +155,7 @@ func fakeInstallAgent(t *testing.T) (*agent.Client, *map[string]any) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 	return agent.New(srv.URL, ""), &manifest
 }
 
@@ -166,7 +166,7 @@ func TestInstallPlainAddsTheDriverFromFlags(t *testing.T) {
 
 	var out bytes.Buffer
 	answers := installAnswers{offered: true, location: "Kitchen"}
-	state, err := installPlain(context.Background(), &out, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, answers, c4zPath, "test.c4z", "h", "000001")
+	state, err := installPlain(context.Background(), &out, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, answers, c4zPath, "test.c4z", "000001")
 	if err != nil {
 		t.Fatalf("installPlain: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestInstallWithoutLocationListsTheLocations(t *testing.T) {
 	c4zPath := filepath.Join(t.TempDir(), "test.c4z")
 	writeC4z(t, c4zPath, xmlV1, "print('lua')")
 
-	_, err := installPlain(context.Background(), io.Discard, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, installAnswers{offered: true}, c4zPath, "test.c4z", "h", "")
+	_, err := installPlain(context.Background(), io.Discard, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, installAnswers{offered: true}, c4zPath, "test.c4z", "")
 	var ce *cmdErr
 	if !errors.As(err, &ce) || ce.Code != codeInputRequired {
 		t.Fatalf("want input_required, got %v", err)

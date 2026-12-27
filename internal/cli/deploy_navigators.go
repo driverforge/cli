@@ -32,13 +32,12 @@ type deployedDriver struct {
 }
 
 // recordBaselineAndRefresh is the post-deploy bookkeeping shared by the plain and
-// framed paths, which previously carried a copy each: record the sync baseline,
-// then kick navigators when the driver's UI schema changed.
+// framed paths: record driver.xml's structural hash, then kick navigators when
+// the driver's UI schema changed since the last deploy.
 //
 // Call only when the restart was CONFIRMED (see deployConfirmed). An unconfirmed
-// deploy means the old, structurally different driver may still be running, and
-// caching this hash would let a later `driverforge sync` hot-swap into it — the
-// exact hazard the baseline guards against.
+// deploy means the old driver may still be running, so its navigators may not
+// have seen this driver.xml yet.
 //
 // A refresh hiccup is reported, never returned: it must not hold a finished
 // deploy hostage.

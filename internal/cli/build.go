@@ -130,8 +130,8 @@ func newBuildCmd() *cobra.Command {
 
 // executeBuild runs the build with live progress (a run frame, or plain lines
 // when non-interactive), emits build metrics, and maps anticipated failures to
-// friendly errors. Used by the standalone build command; the ship commands
-// (sync/deploy) embed the build in their own frame via buildInFrame.
+// friendly errors. Used by the standalone build command; deploy embeds the
+// build in its own frame via buildInFrame.
 func executeBuild(cmd *cobra.Command, opts c4z.Options, configuration string) (builtDriver, error) {
 	out := textOut(cmd)
 	if ui.Interactive(flagNoTUI) || structured() {
@@ -193,8 +193,8 @@ func buildingLabel(configuration string) string {
 // It wraps Progress with a stepRecorder (whose durations feed the log-line
 // suffixes) and emits the build event on completion (skipped when the run was
 // cancelled, as before — a user cancel isn't a build failure); anticipated
-// failures map through buildErr and are marked fatal. Shared by build, deploy,
-// and sync, whose frames all start with a build.
+// failures map through buildErr and are marked fatal. Shared by build and
+// deploy, whose frames both start with a build.
 func buildInFrame(ctx context.Context, f ui.Progress, opts c4z.Options, configuration string) (builtDriver, error) {
 	f.Step("Checking the driver…")
 	checks, err := runBuildChecks(ctx, opts)
@@ -294,55 +294,6 @@ func configurationDefaults(cfg *driverforgeconfig.Config, configuration string) 
 		return nil, false
 	}
 	return c.Encrypt, c.Suffix != nil && !*c.Suffix
-}
-
-// buildForShip builds the driver ahead of a ship command (sync/deploy) so the
-// shipped artifact always matches the current source — shipping a stale dist/
-// artifact is the footgun this exists to prevent. Ship builds use default
-// options (no unpack/sourcemap) plus the project config's per-configuration
-// defaults, so a ship of a configuration produces the same artifact a plain
-// `driverforge build -c <name>` would. A sync ships the authored version
-// unchanged (hot-swap bypasses Director's version check).
-//
-// Ship commands require an initialised project: deploy manages the driver's
-// version (and sync escalates into deploy), which needs the versioning scheme
-// `driverforge init` records.
-func buildForShip(cmd *cobra.Command, configuration string) (builtDriver, error) {
-	opts, err := shipBuildOptions(configuration)
-	if err != nil {
-		return builtDriver{}, err
-	}
-	return executeBuild(cmd, opts, configuration)
-}
-
-// shipBuildOptions assembles the build options a ship build (sync) uses — the
-// authored version unchanged (hot-swap bypasses Director's version check).
-// Shared by the plain path (via buildForShip) and the framed path, which embeds
-// the build in the ship command's own frame.
-func shipBuildOptions(configuration string) (c4z.Options, error) {
-	proj, err := requireProject(flagProjectDir)
-	if err != nil {
-		return c4z.Options{}, err
-	}
-	cfg, err := requireInitialised(proj.Dir)
-	if err != nil {
-		return c4z.Options{}, err
-	}
-	values, err := configValues(proj.Dir, proj.SrcDir, configuration)
-	if err != nil {
-		return c4z.Options{}, err
-	}
-	encrypt, noSuffix := configurationDefaults(cfg, configuration)
-	return c4z.Options{
-		Configuration: configuration,
-		ConfigValues:  values,
-		SrcDir:        proj.SrcDir,
-		DistDir:       proj.DistDir,
-		Encrypt:       encrypt,
-		NoSuffix:      noSuffix,
-		Verbose:       flagVerbose,
-		Now:           time.Now(),
-	}, nil
 }
 
 // buildForDeploy builds with the next version per the project's scheme — a
@@ -475,7 +426,7 @@ func buildErr(err error) error {
 }
 
 // buildOut is a finished build in structured output: what build reports, and
-// what deploy and sync report about the build they shipped.
+// what deploy reports about the build it shipped.
 type buildOut struct {
 	Driver        string  `json:"driver"`
 	Configuration string  `json:"configuration"`

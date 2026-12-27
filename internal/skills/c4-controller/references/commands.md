@@ -25,7 +25,6 @@ org's only device; with several and none selected the read fails with
 
 Pass the number `driverforge deploy` returned. Someone else may deploy to the same
 controller, so read your own version rather than `latest`.
-`driverforge sync` keeps the version.
 
 ### Window and paging
 
@@ -186,9 +185,8 @@ token; a session has no version of its own, so read them with
 
 | Command | Use |
 | --- | --- |
-| `driverforge deploy` | Build and install the driver with a new version, reloading it. The result carries `version` and `state` |
+| `driverforge deploy` | Build and install the driver with a new version, reloading it. The result carries `version`, `state` and `instances` |
 | `driverforge deploy --location <room> [--name <name>] [--properties '{"Name": "value"}']` | A first deploy: add a driver that isn't in the project yet to a room, without prompts. Without `--location` it fails with `input_required` and lists the rooms in `details.locations` |
-| `driverforge sync` | Hot-swap the Lua without a reload. Same version; OnDriverInit and OnDriverLateInit don't re-run |
 | `driverforge device list` | The org's controllers |
 | `driverforge device select` | Choose the default controller. Interactive: ask the developer to run it, or pass `--device` instead |
 | `driverforge device capabilities` | Check the Anvil agent on the controller answers |

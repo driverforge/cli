@@ -18,7 +18,7 @@ func TestDeployStreamEvents(t *testing.T) {
 `)
 	})
 	var got []DeployEvent
-	res, terminal, err := c.DeployStream(context.Background(), "x.c4z", "h", "", strings.NewReader("c4z"), true, func(e DeployEvent) {
+	res, terminal, err := c.DeployStream(context.Background(), "x.c4z", "", strings.NewReader("c4z"), true, func(e DeployEvent) {
 		got = append(got, e)
 	})
 	if err != nil {
@@ -38,10 +38,10 @@ func TestDeployStreamEvents(t *testing.T) {
 func TestDeployStreamLegacySingleObject(t *testing.T) {
 	stubLogin(t)
 	c := fakeAgent(t, func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, `{"ok":true,"filename":"x.c4z","structuralHash":"sha256:legacy"}`)
+		io.WriteString(w, `{"ok":true,"filename":"x.c4z","bytes":3}`)
 	})
 	var got []DeployEvent
-	res, terminal, err := c.DeployStream(context.Background(), "x.c4z", "h", "", strings.NewReader("c4z"), false, func(e DeployEvent) {
+	res, terminal, err := c.DeployStream(context.Background(), "x.c4z", "", strings.NewReader("c4z"), false, func(e DeployEvent) {
 		got = append(got, e)
 	})
 	if err != nil {
@@ -50,8 +50,8 @@ func TestDeployStreamLegacySingleObject(t *testing.T) {
 	if len(got) != 2 || got[0].State != StateStaged || got[1].State != StateConfirmed || !got[1].Terminal {
 		t.Errorf("legacy should synthesize staged→confirmed: %+v", got)
 	}
-	if res.StructuralHash != "sha256:legacy" {
-		t.Errorf("legacy hash lost: %+v", res)
+	if res.Filename != "x.c4z" || res.Bytes != 3 {
+		t.Errorf("legacy result lost: %+v", res)
 	}
 	_ = terminal
 }
@@ -61,7 +61,7 @@ func TestDeployStreamFailedTerminal(t *testing.T) {
 	c := fakeAgent(t, func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, `{"state":"failed","step":"driver failed to load","error":"init: index nil","terminal":true}`+"\n")
 	})
-	res, terminal, err := c.DeployStream(context.Background(), "x.c4z", "h", "", strings.NewReader("c4z"), true, nil)
+	res, terminal, err := c.DeployStream(context.Background(), "x.c4z", "", strings.NewReader("c4z"), true, nil)
 	if err != nil {
 		t.Fatalf("a terminal failed event is not a transport error: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestDeployStreamUnconfirmedAndSelfDeploy(t *testing.T) {
 	unc := fakeAgent(t, func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, `{"state":"unconfirmed","step":"no ready signal","hint":"older SDK?","terminal":true}`+"\n")
 	})
-	_, terminal, err := unc.DeployStream(context.Background(), "x.c4z", "h", "", strings.NewReader("c4z"), true, nil)
+	_, terminal, err := unc.DeployStream(context.Background(), "x.c4z", "", strings.NewReader("c4z"), true, nil)
 	if err != nil || terminal.State != StateUnconfirmed || terminal.Hint != "older SDK?" {
 		t.Errorf("unconfirmed: terminal=%+v err=%v", terminal, err)
 	}
@@ -86,7 +86,7 @@ func TestDeployStreamUnconfirmedAndSelfDeploy(t *testing.T) {
 	self := fakeAgent(t, func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, `{"state":"restarting","reason":"self_deploy","terminal":true}`+"\n")
 	})
-	_, terminal, err = self.DeployStream(context.Background(), "x.c4z", "h", "", strings.NewReader("c4z"), true, nil)
+	_, terminal, err = self.DeployStream(context.Background(), "x.c4z", "", strings.NewReader("c4z"), true, nil)
 	if err != nil || terminal.Reason != ReasonSelfDeploy || !terminal.Terminal {
 		t.Errorf("self-deploy: terminal=%+v err=%v", terminal, err)
 	}
@@ -96,11 +96,11 @@ func TestDeployStreamErrorEnvelope(t *testing.T) {
 	stubLogin(t)
 	c := fakeAgent(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)
-		io.WriteString(w, `{"error":"needs_deploy","message":"x"}`)
+		io.WriteString(w, `{"error":"not_in_project","message":"x"}`)
 	})
-	_, _, err := c.DeployStream(context.Background(), "x.c4z", "h", "", strings.NewReader("c4z"), true, nil)
-	if Code(err) != CodeNeedsDeploy {
-		t.Errorf("Code = %q, want needs_deploy (err=%v)", Code(err), err)
+	_, _, err := c.DeployStream(context.Background(), "x.c4z", "", strings.NewReader("c4z"), true, nil)
+	if Code(err) != CodeNotInProject {
+		t.Errorf("Code = %q, want not_in_project (err=%v)", Code(err), err)
 	}
 }
 
@@ -110,7 +110,7 @@ func TestDeployStreamTruncated(t *testing.T) {
 		io.WriteString(w, `{"state":"staged","step":"x","terminal":false}`) // no terminal event
 	})
 	var n int
-	_, _, err := c.DeployStream(context.Background(), "x.c4z", "h", "", strings.NewReader("c4z"), true, func(DeployEvent) { n++ })
+	_, _, err := c.DeployStream(context.Background(), "x.c4z", "", strings.NewReader("c4z"), true, func(DeployEvent) { n++ })
 	if err == nil {
 		t.Error("a stream with no terminal event should error")
 	}
@@ -125,7 +125,7 @@ func TestDeployStreamMalformed(t *testing.T) {
 		io.WriteString(w, "{\"state\":\"staged\",\"step\":\"x\",\"terminal\":false}\nnot json\n")
 	})
 	var n int
-	_, _, err := c.DeployStream(context.Background(), "x.c4z", "h", "", strings.NewReader("c4z"), true, func(DeployEvent) { n++ })
+	_, _, err := c.DeployStream(context.Background(), "x.c4z", "", strings.NewReader("c4z"), true, func(DeployEvent) { n++ })
 	if err == nil {
 		t.Error("a malformed line should error")
 	}
@@ -145,7 +145,7 @@ func TestDeployStreamChunked(t *testing.T) {
 		io.WriteString(w, `"step":"x","terminal":false}`+"\n"+`{"state":"confirmed","step":"done","terminal":true}`)
 	})
 	var n int
-	_, terminal, err := c.DeployStream(context.Background(), "x.c4z", "h", "", strings.NewReader("c4z"), true, func(DeployEvent) { n++ })
+	_, terminal, err := c.DeployStream(context.Background(), "x.c4z", "", strings.NewReader("c4z"), true, func(DeployEvent) { n++ })
 	if err != nil {
 		t.Fatalf("chunked: %v", err)
 	}

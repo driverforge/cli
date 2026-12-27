@@ -23,7 +23,7 @@ import (
 // release artifact and deploy headers on.
 const devAgentC4z = "anvil-agent-dev.c4z"
 
-// mustCurrentDevice returns the device setupSyncEnv put in context.
+// mustCurrentDevice returns the device setupAgentEnv put in context.
 func mustCurrentDevice(t *testing.T) orgctx.Device {
 	t.Helper()
 	dev, err := orgctx.CurrentDevice()
@@ -137,7 +137,7 @@ func TestRunAgentUpgradeHappyPath(t *testing.T) {
 	fa := &fakeUpgradeAgent{curVer: "0.1.2", newVer: "0.1.5", filename: devAgentC4z}
 	srv := httptest.NewTLSServer(fa.handler())
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 	fakeReleaseStore(t, "0.1.5", zipBlob, zipSHA)
 
 	flagNoTUI = true
@@ -174,7 +174,7 @@ func TestRunAgentUpgradeOmitsChecksumWithoutCapability(t *testing.T) {
 	fa := &fakeUpgradeAgent{curVer: "0.1.2", newVer: "0.1.5", filename: devAgentC4z, noChecksum: true}
 	srv := httptest.NewTLSServer(fa.handler())
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 	fakeReleaseStore(t, "0.1.5", zipBlob, zipSHA)
 
 	flagNoTUI = true
@@ -199,7 +199,7 @@ func TestRunAgentUpgradeAlreadyCurrent(t *testing.T) {
 	fa := &fakeUpgradeAgent{curVer: "0.1.5", newVer: "0.1.5", filename: devAgentC4z}
 	srv := httptest.NewTLSServer(fa.handler())
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 	fakeReleaseStore(t, "0.1.5", zipBlob, zipSHA)
 
 	flagNoTUI = true
@@ -223,7 +223,7 @@ func TestRunAgentUpgradeTooOldToSelfUpgrade(t *testing.T) {
 	fa := &fakeUpgradeAgent{curVer: "0.1.2", newVer: "0.1.5", filename: ""} // no agentFilename
 	srv := httptest.NewTLSServer(fa.handler())
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 
 	flagNoTUI = true
 	t.Cleanup(func() { flagNoTUI = false })
@@ -242,7 +242,7 @@ func TestRunUpgradeAggregatorReportsAgentRow(t *testing.T) {
 	fa := &fakeUpgradeAgent{curVer: "0.1.2", newVer: "0.1.5", filename: devAgentC4z}
 	srv := httptest.NewTLSServer(fa.handler())
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 	fakeReleaseStore(t, "0.1.5", zipBlob, zipSHA)
 
 	flagNoTUI = true // non-interactive aggregator → report only, no mutation

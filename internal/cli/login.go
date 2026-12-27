@@ -84,7 +84,7 @@ func newLoginCmd() *cobra.Command {
 						return "", fmt.Errorf("saving credentials: %w", e)
 					}
 					// Warm the agent-audience token now (it persists across
-					// invocations), so the first deploy/sync after login skips the
+					// invocations), so the first deploy after login skips the
 					// ~800ms grant too. Best-effort: login succeeds regardless.
 					_, _ = auth.AgentAccessToken(ctx)
 					return "Logged in as " + displayUser(creds), nil

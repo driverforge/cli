@@ -32,10 +32,9 @@ var (
 // being insensitive to the ordering of <action>/<property> entries and to
 // insignificant whitespace.
 //
-// So renaming an action or changing a command flips the hash (full deploy
-// needed), while a pure-Lua change or a version/metadata bump does not (a hot
-// `sync` is safe). The agent treats the value as opaque; this is the agreed
-// algorithm (handover §6).
+// So renaming an action or changing a command flips the hash (navigators need
+// a refresh after the deploy), while a pure-Lua change or a version/metadata
+// bump does not.
 func StructuralHash(driverXML []byte) (string, error) {
 	s := string(driverXML)
 	for _, el := range structuralMetadata {

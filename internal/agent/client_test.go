@@ -154,110 +154,65 @@ func TestHealthAndSupports(t *testing.T) {
 	}
 }
 
-func TestSyncSendsHeadersAndBody(t *testing.T) {
+func TestDeploySendsHeadersAndBody(t *testing.T) {
 	stubLogin(t)
-	var gotAuth, gotFile, gotHash, gotBody string
+	var gotAuth, gotFile, gotBody string
+	var gotHash []string
 	c := fakeAgent(t, func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		gotFile = r.Header.Get("X-Driver-Filename")
-		gotHash = r.Header.Get("X-Driver-Structural-Hash")
+		gotHash = r.Header.Values("X-Driver-Structural-Hash")
 		b, _ := io.ReadAll(r.Body)
 		gotBody = string(b)
-		io.WriteString(w, `{"ok":true,"synced":2,"devices":["a","b"],"structuralHash":"sha256:xyz","verified":true}`)
+		io.WriteString(w, `{"ok":true,"filename":"acme-dev.c4z","bytes":8,"reinstall":"scheduled"}`)
 	})
-	res, err := c.Sync(context.Background(), "acme-dev.c4z", "sha256:xyz", "", strings.NewReader("LUA"))
+	res, _, err := c.DeployStream(context.Background(), "acme-dev.c4z", "", strings.NewReader("c4zbytes"), false, nil)
 	if err != nil {
-		t.Fatalf("Sync: %v", err)
+		t.Fatalf("DeployStream: %v", err)
 	}
-	if res.Synced != 2 || res.StructuralHash != "sha256:xyz" || !res.Verified {
+	if res.Filename != "acme-dev.c4z" || res.Bytes != 8 {
 		t.Errorf("bad result: %+v", res)
 	}
-	if gotAuth != "Bearer tok" || gotFile != "acme-dev.c4z" || gotHash != "sha256:xyz" || gotBody != "LUA" {
-		t.Errorf("headers/body wrong: auth=%q file=%q hash=%q body=%q", gotAuth, gotFile, gotHash, gotBody)
+	if gotAuth != "Bearer tok" || gotFile != "acme-dev.c4z" || gotBody != "c4zbytes" || len(gotHash) != 0 {
+		t.Errorf("headers/body wrong: auth=%q file=%q body=%q hash=%q", gotAuth, gotFile, gotBody, gotHash)
 	}
 }
 
-// The agent sends Control4 device IDs as JSON numbers, not strings. Decoding
-// must accept either — a numeric id previously failed the whole sync with
-// "cannot unmarshal number into Go struct field SyncResult.devices".
-func TestSyncAcceptsNumericDeviceIDs(t *testing.T) {
-	stubLogin(t)
-	for name, body := range map[string]string{
-		"numbers": `{"ok":true,"synced":2,"devices":[12,34]}`,
-		"strings": `{"ok":true,"synced":2,"devices":["12","34"]}`,
-		"mixed":   `{"ok":true,"synced":2,"devices":[12,"34"]}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			c := fakeAgent(t, func(w http.ResponseWriter, r *http.Request) {
-				io.WriteString(w, body)
-			})
-			res, err := c.Sync(context.Background(), "acme-dev.c4z", "sha256:xyz", "", strings.NewReader("LUA"))
-			if err != nil {
-				t.Fatalf("Sync: %v", err)
-			}
-			if got := strings.Join(res.Devices, ","); got != "12,34" {
-				t.Errorf("Devices = %q, want \"12,34\"", got)
-			}
-			if res.Synced != 2 {
-				t.Errorf("Synced = %d, want 2", res.Synced)
-			}
-		})
-	}
-}
-
-func TestSyncErrorCodes(t *testing.T) {
+func TestDriverStateErrorCodes(t *testing.T) {
 	stubLogin(t)
 	cases := []struct {
 		status int
 		code   string
 	}{
-		{http.StatusConflict, CodeNeedsDeploy},
 		{http.StatusNotFound, CodeNotInstalled},
-		{http.StatusConflict, CodeSelfSyncForbidden},
+		{http.StatusConflict, CodeNotInProject},
 	}
 	for _, tc := range cases {
 		c := fakeAgent(t, func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(tc.status)
 			io.WriteString(w, `{"ok":false,"error":"`+tc.code+`","message":"nope"}`)
 		})
-		_, err := c.Sync(context.Background(), "f.c4z", "sha256:1", "", strings.NewReader("x"))
+		_, err := c.DriverState(context.Background(), "f.c4z")
 		if Code(err) != tc.code {
 			t.Errorf("status %d: Code = %q, want %q", tc.status, Code(err), tc.code)
 		}
 	}
 }
 
-func TestDeployEchoesHash(t *testing.T) {
-	stubLogin(t)
-	var gotHash string
-	c := fakeAgent(t, func(w http.ResponseWriter, r *http.Request) {
-		gotHash = r.Header.Get("X-Driver-Structural-Hash")
-		io.WriteString(w, `{"ok":true,"filename":"acme-dev.c4z","bytes":10,"reinstall":"scheduled","structuralHash":"sha256:abc"}`)
-	})
-	res, _, err := c.DeployStream(context.Background(), "acme-dev.c4z", "sha256:abc", "", strings.NewReader("c4zbytes"), false, nil)
-	if err != nil {
-		t.Fatalf("DeployStream: %v", err)
-	}
-	if res.StructuralHash != "sha256:abc" || gotHash != "sha256:abc" {
-		t.Errorf("deploy hash echo wrong: res=%q sent=%q", res.StructuralHash, gotHash)
-	}
-}
-
 // A 2xx response whose body says {"ok":false} is a failure, not a success —
-// the agent reports the outcome in the body. Sync must surface it as an error,
-// not print "synced 0 device(s)".
-func TestSyncOkFalseIs2xxFailure(t *testing.T) {
+// the agent reports the outcome in the body.
+func TestOkFalseIs2xxFailure(t *testing.T) {
 	stubLogin(t)
 	c := fakeAgent(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		io.WriteString(w, `{"ok":false,"error":"self_sync_forbidden","message":"can't hot-swap the agent's own driver"}`)
+		io.WriteString(w, `{"ok":false,"error":"not_installed","message":"nothing installed"}`)
 	})
-	_, err := c.Sync(context.Background(), "d.c4z", "h", "", strings.NewReader("lua"))
+	_, err := c.DriverState(context.Background(), "d.c4z")
 	if err == nil {
 		t.Fatal("a 200 {ok:false} must surface as an error, not a fake success")
 	}
-	if Code(err) != CodeSelfSyncForbidden {
-		t.Errorf("error code = %q, want %q", Code(err), CodeSelfSyncForbidden)
+	if Code(err) != CodeNotInstalled {
+		t.Errorf("error code = %q, want %q", Code(err), CodeNotInstalled)
 	}
 }
 
@@ -279,7 +234,7 @@ func TestDeployStreamLegacyOkFalseFails(t *testing.T) {
 	c := fakeAgent(t, func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, `{"ok":false,"error":"director_busy","message":"director is mid-update"}`)
 	})
-	_, _, err := c.DeployStream(context.Background(), "x.c4z", "h", "", strings.NewReader("c4z"), false, nil)
+	_, _, err := c.DeployStream(context.Background(), "x.c4z", "", strings.NewReader("c4z"), false, nil)
 	if err == nil {
 		t.Fatal("a legacy {ok:false} deploy response must fail, not report confirmed")
 	}

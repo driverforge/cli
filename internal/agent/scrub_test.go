@@ -41,7 +41,7 @@ func TestDeployStreamScrubsControlSequences(t *testing.T) {
 		io.WriteString(w, line+"\n")
 	})
 	var last DeployEvent
-	_, terminal, err := c.DeployStream(context.Background(), "d.c4z", "h", "", strings.NewReader("c4z"), true, func(e DeployEvent) { last = e })
+	_, terminal, err := c.DeployStream(context.Background(), "d.c4z", "", strings.NewReader("c4z"), true, func(e DeployEvent) { last = e })
 	if err != nil {
 		t.Fatal(err)
 	}

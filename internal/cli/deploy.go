@@ -9,6 +9,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -25,7 +27,7 @@ import (
 
 // newDeployCmd builds the driver, then deploys it to a selected device
 // (controller) — the full publish + reload path. Distinct from `driverforge publish`
-// (marketplace) and from `driverforge sync` (fast Lua hot-swap).
+// (marketplace).
 func newDeployCmd() *cobra.Command {
 	var (
 		configuration string
@@ -75,8 +77,7 @@ func shouldRefreshNavigators(force bool, prevHash, newHash string) bool {
 }
 
 // runDeploy resolves the target device and does a full deploy via the agent —
-// the plain (non-interactive) path. Shared by `driverforge deploy` and sync's
-// escalation to a full deploy; the interactive path runs under a run frame
+// the plain (non-interactive) path. The interactive path runs under a run frame
 // instead (runDeployFramed).
 func runDeploy(ctx context.Context, out io.Writer, c4zPath, artifactName, pref string, forceSelect bool, policy deployPolicy) error {
 	dev, _, err := headedTarget(ctx, out, "Deploying "+artifactName+" to", pref, forceSelect, resolveDeployDevice)
@@ -86,7 +87,7 @@ func runDeploy(ctx context.Context, out io.Writer, c4zPath, artifactName, pref s
 	return runDeployToDevice(ctx, out, dev, c4zPath, artifactName, policy)
 }
 
-// headedTarget resolves the device a plain deploy or sync ships to, printing
+// headedTarget resolves the device a plain deploy ships to, printing
 // the heading that titles the operation above the resolve/connect steps that
 // follow. It leads with the remembered controller when there is one;
 // otherwise the heading prints once resolve decides. early reports whether the
@@ -162,17 +163,16 @@ func runDeployToDevice(ctx context.Context, out io.Writer, dev orgctx.Device, c4
 	optIn := h.Supports(agent.CapabilityDeployStream) // stream only when advertised
 	localVersion := driverVersionFromC4z(c4zPath)
 
-	state, err := runDeployPlain(dctx, out, cl, dev, filename, hash, f, optIn, h.AgentVersion, localVersion)
+	state, err := runDeployPlain(dctx, out, cl, dev, filename, f, optIn, h.AgentVersion, localVersion)
 	if err != nil {
 		fi := firstInstall{cl: cl, health: h, dev: dev, answers: policy.install, c4zPath: c4zPath, filename: filename, hash: hash, localVersion: localVersion}
 		if state, err = fi.plain(ctx, dctx, out, err); err != nil || state == "" {
 			return err
 		}
 	}
-	// Record the sync baseline only when the restart was CONFIRMED — an
-	// unconfirmed deploy means the old (structurally different) driver may still
-	// be running, and caching this hash would let a later `driverforge sync` hot-swap
-	// into it, the exact hazard the baseline guards against.
+	// Record the structural hash only when the restart was CONFIRMED: an
+	// unconfirmed deploy means the old driver may still be running, so its
+	// navigators may not have seen this driver.xml yet.
 	if deployConfirmed(state) {
 		recordBaselineAndRefresh(ctx, deployedDriver{
 			Client: cl, Health: h, Device: dev,
@@ -180,12 +180,39 @@ func runDeployToDevice(ctx context.Context, out io.Writer, dev orgctx.Device, c4
 			Report: func(format string, a ...any) { fmt.Fprintf(out, "  "+format+"\n", a...) },
 			Warn:   func(format string, a ...any) { fmt.Fprintf(out, "  ⚠ "+format+"\n", a...) },
 		})
+		if ids := driverInstances(ctx, cl, h, filename); ids != nil {
+			fmt.Fprintf(out, "  instances: %s\n", instanceList(ids))
+		}
 	}
 	return nil
 }
 
+// driverInstances asks the agent for the device IDs of filename's instances,
+// which call, set and state take as --driver-id. Nil when the agent can't say.
+func driverInstances(ctx context.Context, cl *agent.Client, h agent.Health, filename string) []int {
+	if !h.Supports("driver-state") {
+		return nil
+	}
+	sctx, cancel := context.WithTimeout(ctx, navigatorRefreshTimeout)
+	defer cancel()
+	state, err := cl.DriverState(sctx, filename)
+	if err != nil || len(state.DeviceIDs) == 0 {
+		return nil
+	}
+	return state.DeviceIDs
+}
+
+// instanceList renders instance IDs for a summary row: "70" or "70, 71".
+func instanceList(ids []int) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.Itoa(id)
+	}
+	return strings.Join(parts, ", ")
+}
+
 // deployConfirmed reports whether a terminal deploy state means the new driver
-// is verifiably running (so its structural hash is a valid sync baseline).
+// is verifiably running.
 // StateUnconfirmed — the agent couldn't confirm the restart — is deliberately
 // excluded.
 func deployConfirmed(state agent.DeployState) bool {
@@ -227,37 +254,31 @@ func runDeployFramed(cmd *cobra.Command, configuration, pref string, forceSelect
 	return emit(cmd, shipped, noText)
 }
 
-// shipOut is what deploy and sync report in structured output.
+// shipOut is what deploy reports in structured output.
 type shipOut struct {
-	// Action is what reached the controller: "deploy" (a full reload) or
-	// "sync" (a Lua hot-swap). Reason says why a sync became a deploy.
-	Action string       `json:"action"`
-	Reason *string      `json:"reason"`
 	Build  buildOut     `json:"build"`
 	Device deviceRefOut `json:"device"`
-	// State is the deploy's outcome — confirmed, confirmed_with_errors or
-	// unconfirmed — or "synced".
+	// State is the deploy's outcome: confirmed, confirmed_with_errors or
+	// unconfirmed.
 	State     string  `json:"state"`
 	Version   *string `json:"version"`
 	ReportURL *string `json:"report_url"`
-	// Instances are the driver instances a sync hot-swapped; Verified is
-	// whether it was checked against the last deploy's driver.xml.
-	Instances []string  `json:"instances,omitempty"`
-	Verified  *bool     `json:"verified,omitempty"`
+	// Instances are the device IDs of the driver's instances on the
+	// controller, which call, set and state take as --driver-id. Null when
+	// the agent couldn't say.
+	Instances []int     `json:"instances"`
 	Warnings  []warning `json:"warnings"`
 }
 
 // deployFramedTo runs the full build + deploy under one run frame, resolving
 // the target device inside it via resolve (target names the frame's heading
-// before resolution). Shared by `driverforge deploy` and sync's escalation to
-// a full deploy (which reuses the device sync already resolved). When the
-// driver isn't in the director's project yet and the agent can bootstrap, the
+// before resolution). When the driver isn't in the director's project yet and the agent can bootstrap, the
 // frame ends amber and the first-install wizard runs after it.
 func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, configuration, target string, resolve deviceResolver, policy deployPolicy) (shipOut, error) {
 	// The wizard runs after the frame with the command's context — the frame's
 	// work context is cancelled on teardown, and the wizard waits on the user.
 	var bootstrap func(ctx context.Context) error
-	shipped := shipOut{Action: "deploy"}
+	var shipped shipOut
 	warnings, err := runFrame(ctx, out, ui.FrameOptions{
 		Step:        "Deploying to " + target + "…",
 		DetailsOpen: flagVerbose,
@@ -305,7 +326,7 @@ func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, config
 
 		optIn := h.Supports(agent.CapabilityDeployStream) // stream only when advertised
 		localVersion := driverVersionFromC4z(res.C4zPath)
-		terminal, err := deployStreamInFrame(dctx, f, cl, dev, filename, hash, body, optIn, h.AgentVersion, localVersion)
+		terminal, err := deployStreamInFrame(dctx, f, cl, dev, filename, body, optIn, h.AgentVersion, localVersion)
 		if err != nil {
 			fi := firstInstall{cl: cl, health: h, dev: dev, answers: policy.install, c4zPath: res.C4zPath, filename: filename, hash: hash, localVersion: localVersion}
 			if terminal, bootstrap, err = fi.inFrame(dctx, f, out, err); err != nil || bootstrap != nil {
@@ -319,6 +340,9 @@ func deployFramedTo(ctx context.Context, out io.Writer, opts c4z.Options, config
 				Filename: filename, Hash: hash, Force: policy.refresh,
 				Report: f.Logf, Warn: f.Warnf,
 			})
+			if shipped.Instances = driverInstances(ctx, cl, h, filename); shipped.Instances != nil {
+				f.Row("instances", instanceList(shipped.Instances))
+			}
 		}
 		return nil
 	})
@@ -461,7 +485,7 @@ func agentForDevice(ctx context.Context, dev orgctx.Device) (*agent.Client, erro
 
 	// Resolve the agent's key pin: cached, else fetch by hardware id (e.g. the
 	// agent registered after selection) and persist it so later
-	// deploy/sync/upgrade/health probes don't repeat the graph round-trip.
+	// deploy/upgrade/health probes don't repeat the graph round-trip.
 	pin := dev.AgentKeyPin
 	if pin == "" && dev.DeviceID != "" {
 		if v, err := driverforgeapi.New().DeviceKeyPin(ctx, dev.DeviceID); err == nil && v != "" {

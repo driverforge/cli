@@ -30,8 +30,7 @@ func newDeviceCmd() *cobra.Command {
 // `device capabilities`.
 var knownCapabilities = []struct{ name, what string }{
 	{"deploy", "full driver deploy (stage + reinstall)"},
-	{"sync", "Lua hot-swap without a reload"},
-	{"driver-state", "installed-driver probe (sync baseline)"},
+	{"driver-state", "installed-driver probe"},
 	{agent.CapabilityDeployStream, "streaming deploy progress"},
 	{agent.CapabilityBootstrap, "first-install wizard"},
 	{agent.CapabilityChecksum, "upload checksum verification"},
@@ -57,7 +56,7 @@ func newDeviceCapabilitiesCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			out := textOut(cmd)
-			dev, err := resolveSyncDevice(ctx, out, deviceFlag, selectFlag)
+			dev, err := resolveRememberedDevice(ctx, out, deviceFlag, selectFlag)
 			if err != nil {
 				return err
 			}
@@ -164,7 +163,7 @@ func newDeviceRefreshNavigatorsCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			out := textOut(cmd)
-			dev, err := resolveSyncDevice(ctx, out, deviceFlag, selectFlag)
+			dev, err := resolveRememberedDevice(ctx, out, deviceFlag, selectFlag)
 			if err != nil {
 				return err
 			}
@@ -328,6 +327,18 @@ func noActiveDevicesErr(orgName string) error {
 	), codeNoDevices)
 }
 
+// resolveRememberedDevice returns the remembered device directly, with no
+// graph round-trip, and only lists devices when none is remembered or the
+// user forces a choice.
+func resolveRememberedDevice(ctx context.Context, out io.Writer, pref string, forceSelect bool) (orgctx.Device, error) {
+	if pref == "" && !forceSelect {
+		if dev, err := orgctx.CurrentDevice(); err == nil {
+			return dev, nil
+		}
+	}
+	return resolveDeployDevice(ctx, out, pref, forceSelect)
+}
+
 // resolveDeployDevice determines the device to deploy to: an explicit pref
 // (--device), else the remembered device for the current org (unless
 // forceSelect), else an interactive pick. It requires a logged-in user and a
@@ -383,8 +394,7 @@ func resolveDeployDevice(ctx context.Context, out io.Writer, pref string, forceS
 // as a separate spinner above it.
 type deviceResolver func(ctx context.Context, f ui.Progress) (orgctx.Device, error)
 
-// resolvedDevice wraps an already-resolved device as an instant resolver — for
-// sync's escalation to a full deploy (reusing the device sync resolved) and
+// resolvedDevice wraps an already-resolved device as an instant resolver, for
 // the picker path (the pick necessarily ran before the frame).
 func resolvedDevice(dev orgctx.Device) deviceResolver {
 	return func(context.Context, ui.Progress) (orgctx.Device, error) { return dev, nil }

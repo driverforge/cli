@@ -109,7 +109,7 @@ The driver on the controller can't reach `localhost`. A cloud driver's base
 URL comes from `config.lua`, so the mock build configuration,
 `config.mock.lua`, is a copy of it (a configuration's file replaces
 `config.lua` whole) with `apiBase = "http://${mock.tv.host}:8080"`, and
-`build`, `deploy`, `sync` and `run` with `-c mock` fill in the address the
+`build`, `deploy` and `run` with `-c mock` fill in the address the
 controller reaches the mock at. A device driver's address is a property or
 a network connection in driver.xml. Start the scenario by setting whichever
 the driver uses, where `${mock.<name>.host}` is the same address:

@@ -20,10 +20,10 @@ import (
 // — a failure error, an amber warning for confirmed-with-errors / unconfirmed,
 // or the deployed-version success label. It returns the terminal event, its
 // Version resolved to the version now running.
-func deployStreamInFrame(ctx context.Context, f ui.Progress, cl *agent.Client, dev orgctx.Device, filename, hash string, body io.Reader, optIn bool, oldAgentVersion, localVersion string) (agent.DeployEvent, error) {
+func deployStreamInFrame(ctx context.Context, f ui.Progress, cl *agent.Client, dev orgctx.Device, filename string, body io.Reader, optIn bool, oldAgentVersion, localVersion string) (agent.DeployEvent, error) {
 	f.Step("Uploading the driver…")
 	return streamInFrame(f, dev, localVersion, func(onEvent func(agent.DeployEvent)) (agent.DeployEvent, error) {
-		return streamDeploy(ctx, cl, dev, filename, hash, "", body, optIn, oldAgentVersion, onEvent)
+		return streamDeploy(ctx, cl, dev, filename, "", body, optIn, oldAgentVersion, onEvent)
 	})
 }
 
@@ -103,9 +103,9 @@ func deployStateLabel(e agent.DeployEvent) string {
 // runDeployPlain streams the deploy as plain lines for non-interactive output.
 // It returns the terminal deploy state (for baseline decisions) alongside any
 // error.
-func runDeployPlain(ctx context.Context, out io.Writer, cl *agent.Client, dev orgctx.Device, filename, hash string, body io.Reader, optIn bool, oldAgentVersion, localVersion string) (agent.DeployState, error) {
+func runDeployPlain(ctx context.Context, out io.Writer, cl *agent.Client, dev orgctx.Device, filename string, body io.Reader, optIn bool, oldAgentVersion, localVersion string) (agent.DeployState, error) {
 	fmt.Fprintf(out, "\nDeploying %s to %s…\n", filename, dev.Name)
-	terminal, sErr := streamDeploy(ctx, cl, dev, filename, hash, "", body, optIn, oldAgentVersion, ui.DeployPlain(out))
+	terminal, sErr := streamDeploy(ctx, cl, dev, filename, "", body, optIn, oldAgentVersion, ui.DeployPlain(out))
 	if sErr != nil {
 		return "", friendlyDeployErr(dev, sErr)
 	}
@@ -136,8 +136,8 @@ func reportPlainTerminal(out io.Writer, terminal agent.DeployEvent, localVersion
 // streamDeploy runs the streamed deploy and, for a self-deploy (the agent
 // reinstalls itself and can't observe its own restart), resolves the terminal by
 // polling GET /healthz until the agent's reported version changes.
-func streamDeploy(ctx context.Context, cl *agent.Client, dev orgctx.Device, filename, hash, sha string, body io.Reader, optIn bool, oldAgentVersion string, onEvent func(agent.DeployEvent)) (agent.DeployEvent, error) {
-	_, terminal, err := cl.DeployStream(ctx, filename, hash, sha, body, optIn, onEvent)
+func streamDeploy(ctx context.Context, cl *agent.Client, dev orgctx.Device, filename, sha string, body io.Reader, optIn bool, oldAgentVersion string, onEvent func(agent.DeployEvent)) (agent.DeployEvent, error) {
+	_, terminal, err := cl.DeployStream(ctx, filename, sha, body, optIn, onEvent)
 	if err != nil {
 		return agent.DeployEvent{}, err
 	}

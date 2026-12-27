@@ -1,9 +1,7 @@
 // Package deploycache remembers the structural hash of the last driver build
-// deployed/synced to a given controller, so `driverforge sync` can decide locally
-// (without a round-trip) whether a fast hot-swap is safe or a full deploy is
-// needed. The agent remains the source of truth; this is only an optimisation,
-// refreshed from the hash each deploy/sync response echoes. It lives in the
-// cache dir (regenerable), keyed by device id + c4z filename.
+// deployed to a given controller, so a deploy can tell whether driver.xml's UI
+// changed and navigators need a refresh. It lives in the cache dir
+// (regenerable), keyed by device id + c4z filename.
 package deploycache
 
 import (

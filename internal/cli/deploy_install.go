@@ -20,7 +20,7 @@ import (
 // driver that isn't in the project yet can be added without prompts. They are
 // ignored once the driver is in the project.
 type installAnswers struct {
-	offered    bool   // the command takes the flags (deploy does; sync's fallback deploy doesn't)
+	offered    bool   // the command takes the flags (deploy does; run's deploys don't)
 	location   string // a location's id, its path, or a room name unique in the project
 	name       string // the installed driver's name; driver.xml's <name> when empty
 	properties string // a JSON object of property names to values
@@ -212,7 +212,7 @@ func settableProperties(props []driverxml.Property) []string {
 // project's locations, matches --location, and checks each of --properties against
 // driver.xml before anything is sent. Without --location it fails with
 // input_required, listing the locations.
-func installFromFlags(ctx context.Context, cl *agent.Client, dev orgctx.Device, answers installAnswers, c4zPath, filename, hash string) (agent.InstallRequest, string, error) {
+func installFromFlags(ctx context.Context, cl *agent.Client, dev orgctx.Device, answers installAnswers, c4zPath, filename string) (agent.InstallRequest, string, error) {
 	roots, err := cl.ProjectTree(ctx)
 	if err != nil {
 		return agent.InstallRequest{}, "", bootstrapAgentErr(dev, err)
@@ -243,19 +243,18 @@ func installFromFlags(ctx context.Context, cl *agent.Client, dev orgctx.Device, 
 		name = driverDisplayName(driverXML, filename)
 	}
 	return agent.InstallRequest{
-		Filename:       filename,
-		StructuralHash: hash,
-		Location:       loc.ID,
-		Name:           name,
-		Properties:     values,
+		Filename:   filename,
+		Location:   loc.ID,
+		Name:       name,
+		Properties: values,
 	}, loc.Path, nil
 }
 
 // installInFrame adds the driver to the project from flags inside the deploy's
 // run frame, reporting progress the way a deploy does.
-func installInFrame(ctx context.Context, f ui.Progress, cl *agent.Client, dev orgctx.Device, answers installAnswers, c4zPath, filename, hash, localVersion string) (agent.DeployEvent, error) {
+func installInFrame(ctx context.Context, f ui.Progress, cl *agent.Client, dev orgctx.Device, answers installAnswers, c4zPath, filename, localVersion string) (agent.DeployEvent, error) {
 	f.Step("Reading the project's locations…")
-	req, path, err := installFromFlags(ctx, cl, dev, answers, c4zPath, filename, hash)
+	req, path, err := installFromFlags(ctx, cl, dev, answers, c4zPath, filename)
 	if err != nil {
 		return agent.DeployEvent{}, err
 	}
@@ -273,8 +272,8 @@ func installInFrame(ctx context.Context, f ui.Progress, cl *agent.Client, dev or
 }
 
 // installPlain adds the driver to the project from flags with plain output.
-func installPlain(ctx context.Context, out io.Writer, cl *agent.Client, dev orgctx.Device, answers installAnswers, c4zPath, filename, hash, localVersion string) (agent.DeployState, error) {
-	req, path, err := installFromFlags(ctx, cl, dev, answers, c4zPath, filename, hash)
+func installPlain(ctx context.Context, out io.Writer, cl *agent.Client, dev orgctx.Device, answers installAnswers, c4zPath, filename, localVersion string) (agent.DeployState, error) {
+	req, path, err := installFromFlags(ctx, cl, dev, answers, c4zPath, filename)
 	if err != nil {
 		return "", err
 	}
@@ -329,7 +328,7 @@ func (fi firstInstall) inFrame(ctx context.Context, f ui.Progress, out io.Writer
 		return agent.DeployEvent{}, func(ctx context.Context) error { return fi.runWizard(ctx, out) }, nil
 	}
 	// Under structured output a missing --location fails listing the locations.
-	terminal, err := installInFrame(ctx, f, fi.cl, fi.dev, fi.answers, fi.c4zPath, fi.filename, fi.hash, fi.localVersion)
+	terminal, err := installInFrame(ctx, f, fi.cl, fi.dev, fi.answers, fi.c4zPath, fi.filename, fi.localVersion)
 	return terminal, nil, err
 }
 
@@ -344,7 +343,7 @@ func (fi firstInstall) plain(ctx, deployCtx context.Context, out io.Writer, depl
 		return "", fi.runWizard(ctx, out)
 	case fi.answers.offered:
 		// Without a terminal a missing --location fails listing the locations.
-		return installPlain(deployCtx, out, fi.cl, fi.dev, fi.answers, fi.c4zPath, fi.filename, fi.hash, fi.localVersion)
+		return installPlain(deployCtx, out, fi.cl, fi.dev, fi.answers, fi.c4zPath, fi.filename, fi.localVersion)
 	default:
 		return "", deployErr
 	}

@@ -186,13 +186,13 @@ func TestRunDeployPlainStreamsProgress(t *testing.T) {
 `)
 	}))
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv) // stubs auth + DRIVERFORGE_AGENT_INSECURE (from sync_integration_test.go)
+	setupAgentEnv(t, srv) // stubs auth + DRIVERFORGE_AGENT_INSECURE (from deploy_integration_test.go)
 
 	cl := agent.New(srv.URL, "")
 	dev := orgctx.Device{ID: "d1", Name: "Ctrl"}
 
 	var out bytes.Buffer
-	if _, err := runDeployPlain(context.Background(), &out, cl, dev, "test.c4z", "sha256:sent", strings.NewReader("c4zbytes"), true, "0.0.0", "9.9.9"); err != nil {
+	if _, err := runDeployPlain(context.Background(), &out, cl, dev, "test.c4z", strings.NewReader("c4zbytes"), true, "0.0.0", "9.9.9"); err != nil {
 		t.Fatalf("runDeployPlain: %v", err)
 	}
 	transcript := out.String()
@@ -201,8 +201,8 @@ func TestRunDeployPlainStreamsProgress(t *testing.T) {
 			t.Errorf("transcript missing %q:\n%s", want, transcript)
 		}
 	}
-	if sentHash != "sha256:sent" {
-		t.Errorf("agent received structural hash %q, want sha256:sent", sentHash)
+	if sentHash != "" {
+		t.Errorf("agent received structural hash %q, want none", sentHash)
 	}
 	if gotOptIn != "1" {
 		t.Errorf("CLI should opt into streaming (X-Deploy-Stream), got %q", gotOptIn)
@@ -218,11 +218,11 @@ func TestRunDeployPlainFail(t *testing.T) {
 `)
 	}))
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 
 	cl := agent.New(srv.URL, "")
 	var out bytes.Buffer
-	_, err := runDeployPlain(context.Background(), &out, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, "test.c4z", "h", strings.NewReader("c4z"), true, "0.0.0", "")
+	_, err := runDeployPlain(context.Background(), &out, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, "test.c4z", strings.NewReader("c4z"), true, "0.0.0", "")
 	if err == nil {
 		t.Fatal("a terminal `failed` must surface as an error, not a fake success")
 	}
@@ -244,11 +244,11 @@ func TestRunDeployPlainConfirmedWithErrors(t *testing.T) {
 `)
 	}))
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 
 	cl := agent.New(srv.URL, "")
 	var out bytes.Buffer
-	if _, err := runDeployPlain(context.Background(), &out, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, "test.c4z", "h", strings.NewReader("c4z"), true, "0.0.0", ""); err != nil {
+	if _, err := runDeployPlain(context.Background(), &out, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, "test.c4z", strings.NewReader("c4z"), true, "0.0.0", ""); err != nil {
 		t.Fatalf("confirmed_with_errors should still exit 0 (driver is running): %v", err)
 	}
 	s := out.String()
@@ -267,10 +267,10 @@ func TestRunDeployPlainAgentRejectionIsFriendly(t *testing.T) {
 		io.WriteString(w, `{"error":"director_busy","message":"the director is mid-update; try again shortly"}`)
 	}))
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 
 	cl := agent.New(srv.URL, "")
-	_, err := runDeployPlain(context.Background(), &bytes.Buffer{}, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, "x.c4z", "h", strings.NewReader("c4z"), true, "0.0.0", "")
+	_, err := runDeployPlain(context.Background(), &bytes.Buffer{}, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, "x.c4z", strings.NewReader("c4z"), true, "0.0.0", "")
 	if err == nil {
 		t.Fatal("expected the agent rejection to surface as an error")
 	}
@@ -291,10 +291,10 @@ func TestRunDeployPlainNotInProjectGuidesToComposer(t *testing.T) {
 		io.WriteString(w, `{"error":"not_in_project","message":"driver x.c4z is not in the project"}`)
 	}))
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 
 	cl := agent.New(srv.URL, "")
-	_, err := runDeployPlain(context.Background(), &bytes.Buffer{}, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, "x.c4z", "h", strings.NewReader("c4z"), true, "0.0.0", "")
+	_, err := runDeployPlain(context.Background(), &bytes.Buffer{}, cl, orgctx.Device{ID: "d1", Name: "Ctrl"}, "x.c4z", strings.NewReader("c4z"), true, "0.0.0", "")
 	if !clierr.IsUser(err) {
 		t.Fatalf("not-in-project should be a friendly UserError, got %T", err)
 	}
@@ -365,9 +365,9 @@ func TestDeployConfirmed(t *testing.T) {
 	}
 }
 
-// runDeployPlain reports the terminal state so the caller can gate the sync
-// baseline: an unconfirmed restart must not be cached (the old, structurally
-// different driver may still be running).
+// runDeployPlain reports the terminal state so the caller can gate recording
+// the structural hash: an unconfirmed restart must not be cached (the old
+// driver may still be running).
 func TestRunDeployPlainReportsState(t *testing.T) {
 	cases := []struct {
 		name, stream string
@@ -382,11 +382,11 @@ func TestRunDeployPlainReportsState(t *testing.T) {
 				io.WriteString(w, tc.stream+"\n")
 			}))
 			t.Cleanup(srv.Close)
-			setupSyncEnv(t, srv)
+			setupAgentEnv(t, srv)
 
 			cl := agent.New(srv.URL, "")
 			state, err := runDeployPlain(context.Background(), &bytes.Buffer{}, cl,
-				orgctx.Device{ID: "d1", Name: "Ctrl"}, "x.c4z", "h", strings.NewReader("c4z"), true, "0.0.0", "")
+				orgctx.Device{ID: "d1", Name: "Ctrl"}, "x.c4z", strings.NewReader("c4z"), true, "0.0.0", "")
 			if err != nil {
 				t.Fatalf("runDeployPlain: %v", err)
 			}

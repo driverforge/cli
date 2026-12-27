@@ -160,7 +160,7 @@ keeps text output.`,
 	// Match the `version` subcommand's CLI line (cobra's default template says
 	// just "driverforge version dev", dropping the commit and build date).
 	root.SetVersionTemplate(buildinfo.String() + "\n")
-	root.AddCommand(newBuildCmd(), newNewCmd(), newTemplateCmd(), newInitCmd(), newPublishCmd(), newDeployCmd(), newSyncCmd(), newRunCmd(), newVersionCmd())
+	root.AddCommand(newBuildCmd(), newNewCmd(), newTemplateCmd(), newInitCmd(), newPublishCmd(), newDeployCmd(), newRunCmd(), newVersionCmd())
 	root.AddCommand(newLoginCmd(), newLogoutCmd(), newWhoamiCmd(), newOrgCmd(), newDeviceCmd())
 	root.AddCommand(newUpgradeCmd(), newDoctorCmd(), newSkillsCmd(), newFuzzCmd(), newHarnessCmd(), newAPIVersionsCmd())
 	root.AddCommand(newCallCmd(runInvocation), newSetCmd(runInvocation), newStateCmd(), newReplayCmd(), newScenarioCmd())

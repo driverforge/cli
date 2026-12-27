@@ -40,7 +40,7 @@ func TestPrintVersionGroupsUnderController(t *testing.T) {
 		io.WriteString(w, `{"ok":true,"agentVersion":"0.1.2","controllerVersion":"4.0.0.734549","controllerName":"core1-000FFF9C4F48","controllerMac":"00:0F:FF:9C:4F:48","protocol":4,"capabilities":["deploy"]}`)
 	}))
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv) // sets the current device "Ctrl" -> this server
+	setupAgentEnv(t, srv) // sets the current device "Ctrl" -> this server
 
 	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/health/live" {
@@ -69,7 +69,7 @@ func TestPrintVersionGroupsUnderController(t *testing.T) {
 
 func TestPrintVersionUnreachable(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 	srv.Close()                                                     // selected, but now unreachable
 	t.Setenv("DRIVERFORGE_GRAPH_URL", "http://127.0.0.1:1/graphql") // no graph either
 

@@ -62,7 +62,7 @@ func (f *fakeRefreshAgent) start(t *testing.T) *httptest.Server {
 // when unchanged, and --refresh-navigators forces it.
 func TestDeployRefreshesNavigatorsOnStructuralChange(t *testing.T) {
 	fa := &fakeRefreshAgent{}
-	setupSyncEnv(t, fa.start(t))
+	setupAgentEnv(t, fa.start(t))
 	flagNoTUI = true
 	t.Cleanup(func() { flagNoTUI = false })
 
@@ -115,7 +115,7 @@ func TestDeployRefreshesNavigatorsOnStructuralChange(t *testing.T) {
 // the deploy still succeeds.
 func TestDeploySkipsRefreshWithoutCapability(t *testing.T) {
 	fa := &fakeRefreshAgent{noCap: true}
-	setupSyncEnv(t, fa.start(t))
+	setupAgentEnv(t, fa.start(t))
 	flagNoTUI = true
 	t.Cleanup(func() { flagNoTUI = false })
 
@@ -157,7 +157,7 @@ func TestShouldRefreshNavigators(t *testing.T) {
 // The standalone command triggers the refresh against the remembered device.
 func TestDeviceRefreshNavigatorsCommand(t *testing.T) {
 	fa := &fakeRefreshAgent{}
-	setupSyncEnv(t, fa.start(t))
+	setupAgentEnv(t, fa.start(t))
 	flagNoTUI = true
 	t.Cleanup(func() { flagNoTUI = false })
 
@@ -179,7 +179,7 @@ func TestDeviceRefreshNavigatorsCommand(t *testing.T) {
 // The standalone command refuses cleanly when the agent is too old.
 func TestDeviceRefreshNavigatorsCommandNeedsCapability(t *testing.T) {
 	fa := &fakeRefreshAgent{noCap: true}
-	setupSyncEnv(t, fa.start(t))
+	setupAgentEnv(t, fa.start(t))
 	flagNoTUI = true
 	t.Cleanup(func() { flagNoTUI = false })
 
@@ -201,7 +201,7 @@ func TestDeviceRefreshNavigatorsCommandNeedsCapability(t *testing.T) {
 // doesn't know.
 func TestDeviceCapabilitiesCommand(t *testing.T) {
 	fa := &fakeRefreshAgent{} // advertises deploy + refresh-navigators only
-	setupSyncEnv(t, fa.start(t))
+	setupAgentEnv(t, fa.start(t))
 	flagNoTUI = true
 	t.Cleanup(func() { flagNoTUI = false })
 
@@ -234,7 +234,7 @@ func TestDeviceCapabilitiesCommandUnknownCapability(t *testing.T) {
 	})
 	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)
-	setupSyncEnv(t, srv)
+	setupAgentEnv(t, srv)
 	flagNoTUI = true
 	t.Cleanup(func() { flagNoTUI = false })
 

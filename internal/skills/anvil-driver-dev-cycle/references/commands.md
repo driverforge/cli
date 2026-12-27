@@ -25,7 +25,6 @@ org's only device; with several and none selected the read fails with
 
 Pass the number `driverforge deploy` returned. Someone else may deploy to the same
 controller, so read your own version rather than `latest`.
-`driverforge sync` keeps the version.
 
 ### Window and paging
 
@@ -95,8 +94,7 @@ it cut.
 
 | Command | Use |
 | --- | --- |
-| `driverforge deploy` | Build and install the driver with a new version, reloading it. The result carries `version` and `state` |
-| `driverforge sync` | Hot-swap the Lua without a reload. Same version; OnDriverInit and OnDriverLateInit don't re-run |
+| `driverforge deploy` | Build and install the driver with a new version, reloading it. The result carries `version`, `state` and `instances` |
 | `driverforge device list` | The org's controllers |
 | `driverforge device select` | Choose the default controller. Interactive: ask the developer to run it, or pass `--device` instead |
 | `driverforge device capabilities` | Check the Anvil agent on the controller answers |

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,9 +17,7 @@ import (
 
 	"github.com/driverforge/cli/internal/auth"
 	"github.com/driverforge/cli/internal/clierr"
-	"github.com/driverforge/cli/internal/deploycache"
 	"github.com/driverforge/cli/internal/ui"
-	"github.com/driverforge/cli/pkg/c4z/driverxml"
 )
 
 // jsonLines decodes every line of s, failing the test on one that isn't JSON.
@@ -243,40 +243,36 @@ func TestStructuredBuildReportsMissingSquishyInput(t *testing.T) {
 	}
 }
 
-func TestStructuredSync(t *testing.T) {
+func TestStructuredDeploy(t *testing.T) {
 	t.Setenv("DRIVERFORGE_OUTPUT", "json")
 	f := newFakeAgent()
-	setupSyncEnv(t, f.start(t))
+	f.install("test.c4z", 70, 71)
+	setupAgentEnv(t, f.start(t))
+	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"deployableDevices":[{"id":"d1","status":"ACTIVE"}]}}`)
+	}))
+	t.Cleanup(graph.Close)
+	t.Setenv("DRIVERFORGE_GRAPH_URL", graph.URL)
 	projDir := writeBuildableProject(t)
 	writeDriverforgeConfig(t, projDir)
 
-	// No baseline: a sync can't hot-swap, and there's nobody to confirm a
-	// deploy, so it refuses with deploy_required rather than prompting.
-	cmd := newSyncCmd()
-	_, _, err := runStructuredErr(t, projDir, cmd)
-	var ue *clierr.UserError
-	if !errors.As(err, &ue) || ue.Code != codeDeployRequired {
-		t.Fatalf("sync without a baseline = %v, want deploy_required", err)
-	}
-
-	built, err := readC4zEntry(filepath.Join(projDir, "dist", "test.c4z"), "driver.xml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hash, _ := driverxml.StructuralHash(built)
-	f.setBaseline("test.c4z", hash)
-	_ = deploycache.Set("d1", "test.c4z", hash)
-
-	stdout, stderr := runStructured(t, projDir, newSyncCmd())
+	stdout, stderr := runStructured(t, projDir, newDeployCmd())
 	doc := decode(t, stdout)
-	if doc["action"] != "sync" || doc["state"] != "synced" || doc["verified"] != true {
-		t.Errorf("sync document = %v", doc)
+	if doc["state"] != "confirmed" {
+		t.Errorf("deploy document = %v", doc)
+	}
+	for _, gone := range []string{"action", "reason", "verified"} {
+		if _, ok := doc[gone]; ok {
+			t.Errorf("deploy document still has %q: %v", gone, doc)
+		}
 	}
 	if dev := doc["device"].(map[string]any); dev["id"] != "d1" {
 		t.Errorf("device = %v", dev)
 	}
-	if inst, _ := doc["instances"].([]any); len(inst) != 1 || inst[0] != "Ctrl" {
-		t.Errorf("instances = %v", doc["instances"])
+	// The instance IDs call, set and state take as --driver-id.
+	if inst, _ := doc["instances"].([]any); len(inst) != 2 || inst[0] != float64(70) || inst[1] != float64(71) {
+		t.Errorf("instances = %v, want [70 71]", doc["instances"])
 	}
 	for _, l := range jsonLines(t, stderr) {
 		if l["progress"] == nil {

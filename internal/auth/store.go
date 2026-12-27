@@ -47,7 +47,7 @@ type Credentials struct {
 
 // AudienceToken is a persisted audience-narrowed access token and its expiry.
 // Minting one is a ~800ms refresh-token grant, so caching it across invocations
-// spares every `deploy`/`sync` process that cost on its first authed call. They
+// spares every `deploy` process that cost on its first authed call. They
 // are shorter-lived and less powerful than the refresh token, so persisting them
 // adds no meaningful exposure.
 //

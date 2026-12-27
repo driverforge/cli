@@ -1,6 +1,6 @@
 // Package ui renders everything the CLI puts on a terminal: status lines, error
 // and crash cards, diffs, pickers, forms, and the live progress frames that
-// deploy, sync and init run under.
+// deploy and init run under.
 //
 // Every surface exists twice. Interactive reports which to use, and the Bubble
 // Tea models here are paired with a plain renderer that emits the same

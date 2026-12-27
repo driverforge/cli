@@ -14,7 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// The run frame is the single in-place region a build/deploy/sync occupies for
+// The run frame is the single in-place region a build or deploy occupies for
 // its whole run: a left-bordered block whose first line is the current step
 // (spinner → ✓/⚠/✗), followed by summary rows that accumulate as facts become
 // known. The border colour tracks the outcome: grey while running, green on

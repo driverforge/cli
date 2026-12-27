@@ -133,7 +133,7 @@ cmd/driverforge/     entrypoint
 internal/cli/        Cobra command wiring (thin adapters over the libraries)
 internal/ui/         terminal UI (Bubble Tea) + plain non-TTY renderer
 internal/auth/       OAuth2 device flow + token storage (keychain, 0600 fallback)
-internal/agent/      client for the on-controller agent (deploy, sync, logs)
+internal/agent/      client for the on-controller agent (deploy, logs)
 internal/driverforgeapi/  Driverforge GraphQL API client
 internal/telemetry/  live driver telemetry (Centrifugo websocket)
 internal/telemetryread/  reading telemetry back: entry contract, filters,

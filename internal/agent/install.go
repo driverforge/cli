@@ -60,21 +60,19 @@ func scrubNodes(nodes []ProjectNode) {
 // project for the first time: the built .c4z plus where it goes (Location, a
 // ProjectNode id), the installed driver Name, and the property values to seed.
 type InstallRequest struct {
-	Filename       string
-	StructuralHash string
-	Location       string            // chosen ProjectNode id
-	Name           string            // name for the installed driver instance
-	Properties     map[string]string // property name → value (from the form)
-	C4z            io.Reader
+	Filename   string
+	Location   string            // chosen ProjectNode id
+	Name       string            // name for the installed driver instance
+	Properties map[string]string // property name → value (from the form)
+	C4z        io.Reader
 }
 
 // installManifest is the JSON metadata part of the install multipart body.
 type installManifest struct {
-	Filename       string            `json:"filename"`
-	StructuralHash string            `json:"structuralHash,omitempty"`
-	Location       string            `json:"location"`
-	Name           string            `json:"name"`
-	Properties     map[string]string `json:"properties,omitempty"`
+	Filename   string            `json:"filename"`
+	Location   string            `json:"location"`
+	Name       string            `json:"name"`
+	Properties map[string]string `json:"properties,omitempty"`
 }
 
 // Install adds the driver to the project and loads it, streaming the same NDJSON
@@ -97,9 +95,6 @@ func (c *Client) Install(ctx context.Context, in InstallRequest, onEvent func(De
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/x-ndjson")
-	if in.StructuralHash != "" {
-		req.Header.Set("X-Driver-Structural-Hash", in.StructuralHash)
-	}
 
 	resp, err := c.streamingHTTP().Do(req)
 	if err != nil {
@@ -121,11 +116,10 @@ func buildInstallBody(in InstallRequest) (io.Reader, string, error) {
 	w := multipart.NewWriter(&buf)
 
 	manifest := installManifest{
-		Filename:       in.Filename,
-		StructuralHash: in.StructuralHash,
-		Location:       in.Location,
-		Name:           in.Name,
-		Properties:     in.Properties,
+		Filename:   in.Filename,
+		Location:   in.Location,
+		Name:       in.Name,
+		Properties: in.Properties,
 	}
 	mw, err := w.CreateFormField("manifest")
 	if err != nil {

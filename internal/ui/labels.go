@@ -49,7 +49,7 @@ func versionLabel(r c4z.Result) string {
 
 // SuccessBlock renders a completed operation as a green left-bar block: the
 // headline, an optional subdued suffix (e.g. a version), then aligned key/value
-// context rows. Shared by the deploy and sync summaries so they read alike.
+// context rows, so deploy summaries read alike.
 func SuccessBlock(headline, suffix string, rows [][2]string) string {
 	head := okStyle.Render("✓ " + headline)
 	if suffix != "" {

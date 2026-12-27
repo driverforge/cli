@@ -272,7 +272,7 @@ func TestFramedDeployRecoversRotatedPin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	progress := &recordedDeployProgress{rows: make(map[string]string)}
-	terminal, err := deployStreamInFrame(ctx, progress, cl, dev, "agent.c4z", "hash", strings.NewReader("driver"), true, "2026082201", "2026091101")
+	terminal, err := deployStreamInFrame(ctx, progress, cl, dev, "agent.c4z", strings.NewReader("driver"), true, "2026082201", "2026091101")
 	if err != nil {
 		t.Fatal(err)
 	}

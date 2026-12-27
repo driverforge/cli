@@ -16,7 +16,7 @@ logs, and errors show up in a dashboard.
 
 | Component | Language / Runtime | Where it runs | Responsibility |
 |---|---|---|---|
-| **driverforge CLI** | Go (Cobra) | Developer's machine | Build `.c4z`, deploy/sync, `init` (retrofit), auth, project/device management |
+| **driverforge CLI** | Go (Cobra) | Developer's machine | Build `.c4z`, deploy, `init` (retrofit), auth, project/device management |
 | **Driverforge SDK** | Lua 5.1 | Inside each driver, in the Control4 sandbox | Instruments driver event handlers; captures events / logs / errors |
 | **Anvil Agent** | Lua 5.1 | On the Control4 controller (a driver itself) | Receives uploads + installs drivers; registers the controller; forwards telemetry |
 | **Graph backend** | NestJS GraphQL + Prisma/Postgres | Cloud | Source of truth: orgs, projects, devices, entitlements/billing |
@@ -72,7 +72,7 @@ secret.
 
 **Command surface (today):**
 
-- **Project lifecycle:** `init` (retrofit an existing driver for Driverforge), `build`, `deploy`, `sync`, `publish` *(planned)*
+- **Project lifecycle:** `init` (retrofit an existing driver for Driverforge), `build`, `deploy`, `run`, `publish` *(planned)*
 - **Identity:** `login`, `logout`, `whoami`
 - **Context:** `org` (list/select/show), `device` (list/select/scan)
 - **Operations:** `upgrade` (interactive update picker: CLI, agent, SDK), `version`
@@ -86,9 +86,9 @@ src/*.lua ────────┼─▶ resolve ▶ version ▶ squish (bund
 squishy ──────────┘                       ▶ encrypt (optional) ▶ pack (.c4z zip) ▶ sourcemap
 ```
 
-**Deploy vs sync** (both build the driver first, so what ships always matches the current source):
-- **`deploy`** — build + full install + driver reload on the controller (used for structural changes). Auto-bumps `<version>` per the project's versioning scheme (`date` YYYYMMDDNN or `integer`, chosen at `driverforge init`) — Director only reloads a higher version.
-- **`sync`** — build + fast Lua **hot-swap** of the running driver (no reload, no version bump), gated on a structural hash so it falls back to a full deploy when `driver.xml` changed.
+**Deploy and run:**
+- **`deploy`** — build + full install + driver reload on the controller. Builds first, so what ships always matches the current source. Auto-bumps `<version>` per the project's versioning scheme (`date` YYYYMMDDNN or `integer`, chosen at `driverforge init`) — Director only reloads a higher version. A deploy whose driver.xml changed structurally also refreshes navigators.
+- **`run`** — runs the driver's Lua on the developer's machine while the controller carries out its C4 calls, so a saved file takes effect with no build or deploy.
 
 **Local state** (under the OS config dir, e.g. macOS `~/Library/Application Support/driverforge/`):
 - `credentials.json` *(or OS keychain)* — tokens
@@ -170,11 +170,11 @@ controller, so it is locked down:
 - **HTTPS** with a certificate the Graph issues for the controller's key; the CLI **pins the
   public key** (SHA-256 of its SubjectPublicKeyInfo) it fetched from the Graph, not the
   certificate, so the frequent certificate reissues don't change the pin.
-- Every `/deploy` / `/sync` request carries a **bearer OAuth token**; the Agent verifies it (JWKS,
+- Every `/deploy` request carries a **bearer OAuth token**; the Agent verifies it (JWKS,
   RS256) and requires the token's `sub` to **match the Agent's own logged-in user**.
 - A Composer **"Deploy Server" off** kill-switch disables the ingress entirely.
 - `GET /healthz` (unauthenticated) advertises agent/controller version, MAC, protocol version, and
-  capabilities (`deploy`, `sync`, `driver-state`, `deploy-stream`, `bootstrap`). The CLI uses this
+  capabilities (`deploy`, `driver-state`, `deploy-stream`, `bootstrap`, …). The CLI uses this
   for capability negotiation and version reporting.
 
 ---
@@ -196,7 +196,7 @@ Entitlements gate project creation during `init`.
 | `myProjects` | query | `init` (project picker; carries each project's token) |
 | `createProject` | mutation | `init` (create-new flow; returns the new project's token) — entitlement-gated (`canCreateProject`) |
 | `deployableDevices(organizationId)` | query | `device list/select`, deploy targeting |
-| `device(deviceId){ publicKeyPin }` | query | deploy/sync (pin the controller's TLS key) |
+| `device(deviceId){ publicKeyPin }` | query | deploy (pin the controller's TLS key) |
 
 Controllers reach `deployableDevices` by registering themselves: the Agent publishes its identity
 and key (as a certificate request) to the Graph, and re-registers on IP change so the CLI keeps targeting

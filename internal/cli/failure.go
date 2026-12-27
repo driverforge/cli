@@ -75,8 +75,8 @@ const (
 	codeDeployFailed       = "deploy_failed"
 	codeDeployTimedOut     = "deploy_timed_out"
 	codeNotInProject       = "driver_not_in_project"
-	codeSyncFailed         = "sync_failed"
-	codeDeployRequired     = "deploy_required"
+	// Retired with the sync command, and never reused: "sync_failed",
+	// "deploy_required".
 
 	// Running a driver locally.
 	codeRuntimeUnavailable = "runtime_unavailable"

@@ -74,7 +74,8 @@ Pick the job from the question you are answering. Each has a section in
      controller, so read your version explicitly rather than "whatever is
      running". `state` must be `confirmed`; `confirmed_with_errors` means the
      driver's init threw — read `driverforge errors --version <n>` before
-     anything else.
+     anything else. `instances` are the driver's device IDs, which `call`,
+     `set` and `state` take as `--driver-id`.
    - **A driver's first deploy.** If the driver isn't in the controller's
      project yet, deploy adds it: pass `--location <room>` (a room name, a
      path such as `Home/Main/Kitchen`, or an id), and optionally
@@ -82,9 +83,6 @@ Pick the job from the question you are answering. Each has a section in
      `--location` deploy fails with `input_required`; `details.locations`
      lists the rooms. Pick one and re-run. The flags do nothing once the
      driver is in the project.
-   - `driverforge sync` is faster but keeps the version and does **not** re-run
-     OnDriverInit or OnDriverLateInit; after a sync, scope reads with
-     `--since <marker>` as well.
    - `driverforge run` while iterating on a handler: your Lua runs on this
      machine, the controller carries out its C4 calls, and a saved file takes
      effect on the next trigger with no build or deploy. It runs until stopped,

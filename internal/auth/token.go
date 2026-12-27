@@ -56,7 +56,7 @@ func AccessTokenForAudience(ctx context.Context, audience string) (string, error
 	}
 	// A token minted by an earlier invocation is on disk — reuse it while valid
 	// rather than paying the ~800ms grant again. This is the cross-process win:
-	// only the first deploy/sync after login (or after expiry) grants.
+	// only the first deploy after login (or after expiry) grants.
 	if t, exp, ok := persistedAudienceToken(c, audience); ok {
 		cacheAudienceToken(audience, t, exp)
 		return t, nil

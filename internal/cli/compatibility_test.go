@@ -243,13 +243,13 @@ func setupCompatibilityAgent(t *testing.T) *atomic.Int32 {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"ok":true,"agentVersion":"0.1.0","controllerVersion":"3.3.1.640622-res","protocol":5,"capabilities":["deploy"]}`)
 	})
-	mux.HandleFunc("/deploy", func(w http.ResponseWriter, req *http.Request) {
+	mux.HandleFunc("/deploy", func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
-		_, _ = fmt.Fprintf(w, `{"ok":true,"structuralHash":%q}`, req.Header.Get("X-Driver-Structural-Hash"))
+		_, _ = io.WriteString(w, `{"ok":true}`)
 	})
 	server := httptest.NewTLSServer(mux)
 	t.Cleanup(server.Close)
-	setupSyncEnv(t, server)
+	setupAgentEnv(t, server)
 	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"data":{"deployableDevices":[{"id":"d1","status":"ACTIVE"}]}}`)

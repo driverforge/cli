@@ -18,7 +18,7 @@ import (
 // newDeviceNameCmd names the active controller. The name is the org-scoped
 // friendlyName the Anvil UI shows, not a local nickname: naming a controller
 // here renames it for everyone in the org, and `--device <name>` then targets
-// it from deploy/sync (findDevice already matches on the friendly name).
+// it from deploy (findDevice already matches on the friendly name).
 //
 // It names the ACTIVE device rather than taking a selector, so the flow is
 // `device select` once, `device name` once, `--device <name>` forever after.

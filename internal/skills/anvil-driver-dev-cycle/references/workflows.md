@@ -132,6 +132,4 @@ Deploying reloads the driver, so the deploy is the trigger.
 3. `driverforge logs --correlation-id <the event's id>` for what it did, and
    `driverforge errors --version <n>`.
 
-`driverforge sync` does not re-run OnDriverInit or OnDriverLateInit. Use `deploy`.
-
 **Done when** startup does what is intended and raises no errors.

@@ -1,8 +1,7 @@
 // Package agent is a client for the Anvil Agent's deploy server, which runs on a
-// Control4 controller (default :9443). It implements the deploy/sync/driver-state
-// protocol agreed with the agent team: full publish (`/deploy`), fast Lua
-// hot-swap (`/sync`), the running-driver probe (`/driver-state`), and capability
-// discovery (`/healthz`). Transport is vanilla net/http; auth is the user's
+// Control4 controller (default :9443). It implements the deploy protocol agreed
+// with the agent team: full publish (`/deploy`), the running-driver probe
+// (`/driver-state`), and capability discovery (`/healthz`). Transport is vanilla net/http; auth is the user's
 // OAuth bearer token (from internal/auth).
 package agent
 
@@ -30,9 +29,7 @@ import (
 
 // Machine error codes returned by the agent (handover §7).
 const (
-	CodeNeedsDeploy       = "needs_deploy"
-	CodeNotInstalled      = "not_installed"
-	CodeSelfSyncForbidden = "self_sync_forbidden"
+	CodeNotInstalled = "not_installed"
 	// CodeNotInProject is returned by /deploy when the driver isn't yet part of
 	// the director's project. It's the trigger for the first-deploy bootstrap:
 	// the CLI offers to install the driver into a chosen location rather than
@@ -50,7 +47,7 @@ const (
 var ErrKeyMismatch = errors.New("agent: controller public key mismatch")
 
 // Error is a structured agent error carrying the machine code so callers can
-// branch (e.g. needs_deploy → escalate to a full deploy).
+// branch (e.g. not_in_project → offer a first install).
 type Error struct {
 	Status  int
 	Code    string
@@ -190,7 +187,7 @@ type Health struct {
 	ControllerMac     string `json:"controllerMac"`
 }
 
-// Supports reports whether the agent advertises a capability (e.g. "sync").
+// Supports reports whether the agent advertises a capability (e.g. "deploy").
 func (h Health) Supports(cap string) bool {
 	for _, c := range h.Capabilities {
 		if c == cap {
@@ -222,22 +219,19 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 }
 
 // DriverState is the agent's view of an installed driver (the cheap "what's
-// running" probe). StructuralHash is "" when the agent has never recorded one.
+// running" probe).
 type DriverState struct {
 	OK          bool `json:"ok"`
 	Installed   bool `json:"installed"`
 	DeviceCount int  `json:"deviceCount"`
 	// DeviceIDs are the installed instances. An older agent leaves them out
 	// while still counting them.
-	DeviceIDs      []int  `json:"deviceIds"`
-	StructuralHash string `json:"structuralHash"`
-	AgentVersion   string `json:"agentVersion"`
+	DeviceIDs    []int  `json:"deviceIds"`
+	AgentVersion string `json:"agentVersion"`
 }
 
 // DriverState asks the controller what it currently has for filename: whether the
-// driver is installed, how many devices use it, and the structural hash the agent
-// last recorded. Sync uses the hash to decide whether a Lua hot-swap is safe or
-// whether the change needs a full deploy.
+// driver is installed, and the device IDs of its instances.
 func (c *Client) DriverState(ctx context.Context, filename string) (DriverState, error) {
 	u := c.baseURL + "/driver-state?driver=" + url.QueryEscape(filename)
 	req, err := c.authed(ctx, http.MethodGet, u, "", nil)
@@ -263,13 +257,12 @@ func (c *Client) RefreshNavigators(ctx context.Context) error {
 	return c.do(req, nil)
 }
 
-// DeployResult echoes the stored structural hash so the CLI can cache it.
+// DeployResult is the agent's one-shot reply to a deploy.
 type DeployResult struct {
-	OK             bool   `json:"ok"`
-	Filename       string `json:"filename"`
-	Bytes          int    `json:"bytes"`
-	Reinstall      string `json:"reinstall"`
-	StructuralHash string `json:"structuralHash"`
+	OK        bool   `json:"ok"`
+	Filename  string `json:"filename"`
+	Bytes     int    `json:"bytes"`
+	Reinstall string `json:"reinstall"`
 }
 
 // DeployStream uploads the full .c4z and, when optIn is set (the agent advertises
@@ -283,7 +276,7 @@ type DeployResult struct {
 // staged→confirmed pair so the progress UI still animates. The stream has no
 // per-call timeout — a real restart can outlast the 30s default — so it is
 // bounded only by ctx; a close without a terminal event surfaces as interrupted.
-func (c *Client) DeployStream(ctx context.Context, filename, structuralHash, sha256 string, c4z io.Reader, optIn bool, onEvent func(DeployEvent)) (DeployResult, DeployEvent, error) {
+func (c *Client) DeployStream(ctx context.Context, filename, sha256 string, c4z io.Reader, optIn bool, onEvent func(DeployEvent)) (DeployResult, DeployEvent, error) {
 	req, err := c.authed(ctx, http.MethodPost, c.baseURL+"/deploy", filename, c4z)
 	if err != nil {
 		return DeployResult{}, DeployEvent{}, err
@@ -292,9 +285,6 @@ func (c *Client) DeployStream(ctx context.Context, filename, structuralHash, sha
 	if optIn {
 		req.Header.Set("X-Deploy-Stream", "1")
 		req.Header.Set("Accept", "application/x-ndjson")
-	}
-	if structuralHash != "" {
-		req.Header.Set("X-Driver-Structural-Hash", structuralHash)
 	}
 	// Integrity for bytes pulled over the network (agent upgrade): the agent
 	// verifies and rejects checksum_mismatch. Empty for a local build deploy.
@@ -383,72 +373,6 @@ func (c *Client) streamingHTTP() *http.Client {
 	return &http.Client{Transport: c.http.Transport}
 }
 
-// SyncResult reports the per-device outcome of a hot-swap.
-type SyncResult struct {
-	OK             bool     `json:"ok"`
-	Synced         int      `json:"synced"`
-	Devices        []string `json:"devices"`
-	StructuralHash string   `json:"structuralHash"`
-	Verified       bool     `json:"verified"`
-}
-
-// UnmarshalJSON decodes a sync envelope, tolerating device identifiers sent as
-// JSON numbers (Control4 device IDs are integers) as well as strings. The field
-// is display-only ("synced 2 device(s): 12, 34"), so an unexpected shape must
-// never fail the whole sync — it degrades to the raw token instead.
-func (r *SyncResult) UnmarshalJSON(b []byte) error {
-	type alias SyncResult // avoid recursing into this method
-	aux := struct {
-		Devices []json.RawMessage `json:"devices"`
-		*alias
-	}{alias: (*alias)(r)}
-	if err := json.Unmarshal(b, &aux); err != nil {
-		return err
-	}
-	r.Devices = nil
-	for _, raw := range aux.Devices {
-		r.Devices = append(r.Devices, jsonScalarString(raw))
-	}
-	return nil
-}
-
-// jsonScalarString renders a JSON string or number as a plain string, falling
-// back to the raw token for any other shape.
-func jsonScalarString(raw []byte) string {
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s
-	}
-	var n json.Number
-	if err := json.Unmarshal(raw, &n); err == nil {
-		return n.String()
-	}
-	return strings.TrimSpace(string(raw))
-}
-
-// Sync hot-swaps the squished driver.lua into the running driver(s). deviceID is
-// optional (empty = all instances). A structural mismatch returns an Error with
-// Code == CodeNeedsDeploy.
-func (c *Client) Sync(ctx context.Context, filename, structuralHash, deviceID string, lua io.Reader) (SyncResult, error) {
-	req, err := c.authed(ctx, http.MethodPost, c.baseURL+"/sync", filename, lua)
-	if err != nil {
-		return SyncResult{}, err
-	}
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("X-Driver-Structural-Hash", structuralHash)
-	if deviceID != "" {
-		req.Header.Set("X-Driver-Device", deviceID)
-	}
-	var r SyncResult
-	if err := c.do(req, &r); err != nil {
-		return SyncResult{}, err
-	}
-	for i, d := range r.Devices { // device names are rendered to the terminal
-		r.Devices[i] = sanitize.Terminal(d)
-	}
-	return r, nil
-}
-
 // authed builds a request with an agent-scoped bearer token (narrowed to the
 // deploy-server audience so it can't be replayed against graph) and the
 // X-Driver-Filename header.
@@ -483,8 +407,7 @@ func (c *Client) do(req *http.Request, out any) error {
 	}
 	// A 2xx with {"ok":false} is still a failure — the agent reports the
 	// outcome in the body, not only the status line. Without this a
-	// {"ok":false,"error":…} 200 would decode silently (e.g. Sync printing
-	// "✓ synced 0 device(s)" for a rejected hot-swap).
+	// {"ok":false,"error":…} 200 would decode silently as a success.
 	if failed, aerr := envelopeFailed(resp.StatusCode, data); failed {
 		return aerr
 	}

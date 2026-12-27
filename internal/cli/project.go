@@ -72,7 +72,7 @@ func requireProjectForInit(dir, manifestPath string) (project.Project, error) {
 
 // requireInitialised loads the project's committed .driverforge/config.json,
 // translating its absence into a friendly "run `driverforge init`" card. Commands
-// that manage the driver's version (deploy, sync, build --increment) require
+// that manage the driver's version (deploy, build --increment) require
 // it; plain `driverforge build` deliberately does not, so any driverpackager-style
 // tree stays buildable without an account.
 func requireInitialised(projectRoot string) (*driverforgeconfig.Config, error) {

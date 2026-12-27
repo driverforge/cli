@@ -15,7 +15,7 @@ written to `driver.xml`, no postpackage commands. Prepackage commands run
 because they can make files the build needs, so any side effect they have
 happens on a dry run too. A dry run catches what the checks can't, such as a
 file the manifest lists that doesn't exist. Every build, including the one
-sync, deploy and run start with, runs the same checks.
+deploy and run start with, runs the same checks.
 
 Each finding is an error or a warning:
 

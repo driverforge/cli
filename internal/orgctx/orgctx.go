@@ -46,7 +46,7 @@ type Org struct {
 
 // Device is the persisted identity of a selected deploy target (controller).
 // OrgID scopes the selection: it is only valid while that org is active.
-// Hostname/IP are cached so deploy/sync can reach the controller's agent without
+// Hostname/IP are cached so deploy can reach the controller's agent without
 // a graph round-trip (refresh via `driverforge device select` if the address changes).
 type Device struct {
 	ID          string `json:"id"`

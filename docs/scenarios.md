@@ -334,7 +334,7 @@ is the driver's own wire-up:
   return { apiBase = "http://${mock.tv.host}:8080", pollSeconds = 30 }
   ```
 
-  `driverforge build`, `deploy`, `sync` and `run` with `-c mock` fill in the
+  `driverforge build`, `deploy` and `run` with `-c mock` fill in the
   address the controller reaches the mock at: this machine's address towards
   the selected controller for a mock given by `port`, or the host of its
   `url`. The committed file stays the same for everyone, and a placeholder

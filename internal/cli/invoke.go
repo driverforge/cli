@@ -197,7 +197,7 @@ func dialInvocationTarget(cmd *cobra.Command, out io.Writer, t invocationTarget,
 		return nil, t, err
 	}
 	ctx := cmd.Context()
-	dev, err := resolveSyncDevice(ctx, out, t.device, false)
+	dev, err := resolveRememberedDevice(ctx, out, t.device, false)
 	if err != nil {
 		return nil, t, err
 	}

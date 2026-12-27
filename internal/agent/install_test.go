@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -62,48 +63,38 @@ func TestProjectTreeErrorEnvelope(t *testing.T) {
 	}
 }
 
+// readParts returns each multipart form field's body by name.
+func readParts(t *testing.T, r *http.Request) map[string]string {
+	t.Helper()
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || !strings.HasPrefix(mediaType, "multipart/") {
+		t.Fatalf("expected multipart body, got %q (%v)", r.Header.Get("Content-Type"), err)
+	}
+	parts := map[string]string{}
+	mr := multipart.NewReader(r.Body, params["boundary"])
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			return parts
+		}
+		if err != nil {
+			t.Fatalf("reading part: %v", err)
+		}
+		data, _ := io.ReadAll(part)
+		parts[part.FormName()] = string(data)
+	}
+}
+
 func TestInstallSendsMultipartAndStreams(t *testing.T) {
 	stubLogin(t)
-	var gotLocation, gotName, gotDriver, gotHash, gotProp string
+	var parts map[string]string
+	var gotHash string
 	c := fakeAgent(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/install" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
 		gotHash = r.Header.Get("X-Driver-Structural-Hash")
-
-		mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || !strings.HasPrefix(mediaType, "multipart/") {
-			t.Fatalf("expected multipart body, got %q (%v)", r.Header.Get("Content-Type"), err)
-		}
-		mr := multipart.NewReader(r.Body, params["boundary"])
-		for {
-			part, err := mr.NextPart()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				t.Fatalf("reading part: %v", err)
-			}
-			data, _ := io.ReadAll(part)
-			switch part.FormName() {
-			case "manifest":
-				s := string(data)
-				if strings.Contains(s, `"Living Room"`) {
-					gotLocation = "Living Room"
-				}
-				if strings.Contains(s, "lr") {
-					gotLocation = "lr"
-				}
-				if strings.Contains(s, "My Driver") {
-					gotName = "My Driver"
-				}
-				if strings.Contains(s, "192.168.1.5") {
-					gotProp = "192.168.1.5"
-				}
-			case "driver":
-				gotDriver = string(data)
-			}
-		}
+		parts = readParts(t, r)
 
 		// Stream a confirmed install (same protocol as deploy).
 		io.WriteString(w, `{"state":"staged","step":"writing driver","terminal":false}
@@ -112,22 +103,33 @@ func TestInstallSendsMultipartAndStreams(t *testing.T) {
 	})
 
 	var steps []string
-	res, terminal, err := c.Install(context.Background(), InstallRequest{
-		Filename:       "acme.c4z",
-		StructuralHash: "sha256:abc",
-		Location:       "lr",
-		Name:           "My Driver",
-		Properties:     map[string]string{"Host": "192.168.1.5"},
-		C4z:            strings.NewReader("C4ZBYTES"),
-	}, func(e DeployEvent) { steps = append(steps, e.Step) })
+	req := InstallRequest{
+		Filename:   "acme.c4z",
+		Location:   "lr",
+		Name:       "My Driver",
+		Properties: map[string]string{"Host": "192.168.1.5"},
+		C4z:        strings.NewReader("C4ZBYTES"),
+	}
+	res, terminal, err := c.Install(context.Background(), req, func(e DeployEvent) { steps = append(steps, e.Step) })
 	if err != nil {
 		t.Fatalf("Install: %v", err)
 	}
 	if !res.OK || terminal.State != StateConfirmed || terminal.Version != "1.0.0" {
 		t.Errorf("result/terminal wrong: %+v / %+v", res, terminal)
 	}
-	if gotLocation != "lr" || gotName != "My Driver" || gotDriver != "C4ZBYTES" || gotHash != "sha256:abc" || gotProp != "192.168.1.5" {
-		t.Errorf("manifest/payload wrong: loc=%q name=%q driver=%q hash=%q prop=%q", gotLocation, gotName, gotDriver, gotHash, gotProp)
+	if gotHash != "" {
+		t.Errorf("install sent a structural hash: %q", gotHash)
+	}
+	if parts["driver"] != "C4ZBYTES" {
+		t.Errorf("driver part = %q", parts["driver"])
+	}
+	var manifest installManifest
+	if err := json.Unmarshal([]byte(parts["manifest"]), &manifest); err != nil {
+		t.Fatalf("manifest %q: %v", parts["manifest"], err)
+	}
+	if manifest.Filename != req.Filename || manifest.Location != req.Location || manifest.Name != req.Name ||
+		manifest.Properties["Host"] != "192.168.1.5" {
+		t.Errorf("manifest = %+v", manifest)
 	}
 	if len(steps) != 2 || steps[0] != "writing driver" {
 		t.Errorf("events not streamed: %v", steps)

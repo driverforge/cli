@@ -57,7 +57,7 @@ func TestScenarioUsesTheOneInstalledInstance(t *testing.T) {
 				io.WriteString(w, tc.body)
 			}))
 			t.Cleanup(srv.Close)
-			setupSyncEnv(t, srv)
+			setupAgentEnv(t, srv)
 			id, err := installedInstance(context.Background(), agent.New(srv.URL, ""), "acme-tv.c4z")
 			code := errCode(err)
 			var ce *cmdErr
